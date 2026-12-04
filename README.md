@@ -128,5 +128,8 @@ Run **`build_exe.bat`** — builds a clean `--onedir --noupx --uac-admin` packag
 
 ---
 
-### Disclaimer
-Provided for network routing diagnostics and educational purposes. Use responsibly and at your own risk.
+## 📜 ライセンス (License)
+
+This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+
+*Disclaimer: This project is an independent community enhancement tool for CS2 players in Japan and the Far East, and is not officially affiliated with or endorsed by FACEIT. Use at your own risk.*

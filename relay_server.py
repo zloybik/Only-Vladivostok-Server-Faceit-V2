@@ -86,7 +86,7 @@ def enable_windows_ansi() -> None:
         mode = ctypes.c_uint32()
         if kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
             kernel32.SetConsoleMode(handle, mode.value | 0x0004)
-        kernel32.SetConsoleTitleW("PATHFINDER - WinDivert GeoIP Relay v2.0")
+        kernel32.SetConsoleTitleW(f"PATHFINDER - WinDivert GeoIP Relay v{APP_VERSION}")
     except Exception:
         pass
 
@@ -122,7 +122,7 @@ def is_private_or_special_ipv4(ip_str: str) -> bool:
     return False
 
 
-APP_VERSION = "2.0.0"
+APP_VERSION = "2.0.0-beta"
 
 if getattr(sys, "frozen", False):
     SCRIPT_DIR = os.path.dirname(os.path.abspath(sys.executable))
@@ -1851,8 +1851,15 @@ class WinDivertInterceptor:
 
 
 def _parse_version_tuple(tag: str) -> Tuple[int, ...]:
-    nums = [int(x) for x in re.findall(r"\d+", str(tag))]
-    return tuple(nums) if nums else (0,)
+    lower = str(tag).lower()
+    nums = [int(x) for x in re.findall(r"\d+", lower)]
+    if not nums:
+        return (0, 0, 0, 0)
+    while len(nums) < 3:
+        nums.append(0)
+    # Stable release (1) sorts higher than pre-release like -beta/-rc (0)
+    is_prerelease = any(tok in lower for tok in ("alpha", "beta", "rc", "dev"))
+    return tuple(nums[:3]) + (0 if is_prerelease else 1,)
 
 
 class UpdateChecker:
@@ -2183,7 +2190,7 @@ def run_server(config_path: str, open_ui: bool = False) -> None:
         print(
             f"\n{Ansi.DIM}{'=' * 68}{Ansi.RESET}\n"
             f"  {Ansi.BOLD}{Ansi.WHITE}PATHFINDER{Ansi.RESET}  {Ansi.DIM}|{Ansi.RESET}  "
-            f"{Ansi.CYAN}WinDivert GeoIP Relay v2.0{Ansi.RESET}\n"
+            f"{Ansi.CYAN}WinDivert GeoIP Relay v{APP_VERSION}{Ansi.RESET}\n"
             f"{Ansi.DIM}{'=' * 68}{Ansi.RESET}\n"
             f"  {Ansi.BOLD}Web UI     :{Ansi.RESET} {Ansi.CYAN}{ui_url}{Ansi.RESET}\n"
             f"  {Ansi.BOLD}GeoIP DB   :{Ansi.RESET} {mmdb_line}\n"
