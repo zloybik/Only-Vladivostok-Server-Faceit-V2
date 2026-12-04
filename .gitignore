@@ -1,0 +1,16 @@
+# Build outputs
+build/
+dist/
+*.spec
+__pycache__/
+*.pyc
+*.pyo
+
+# Runtime / large GeoIP files (auto-downloaded on first run)
+GeoLite2-City.mmdb
+geoip_cache.json
+*.tmp
+
+# Browser HAR captures (never commit session cookies/tokens)
+*.har
+www.faceit.com

@@ -1,0 +1,128 @@
+{
+  "interceptor": {
+    "windivert_filter": "!loopback and ip and (udp or icmp or (tcp and tcp.DstPort != 9090 and tcp.SrcPort != 9090))",
+    "queue_len": 8192,
+    "queue_time_ms": 2000,
+    "max_held_packets": 16384
+  },
+  "targeting": {
+    "mode": "targeted",
+    "passive_dns_sniffing": true,
+    "tls_sni_sniffing": true,
+    "dns_refresh_interval_sec": 300,
+    "include_icmp": true,
+    "delay_non_web_udp": false,
+    "udp_target_port_ranges": [
+      [
+        27000,
+        27100
+      ],
+      [
+        20000,
+        20999
+      ]
+    ],
+    "ping_host_patterns": [
+      "*.eu.ping.faceit.com",
+      "*.eu.ping.*",
+      "*.ping.faceit.com",
+      "ping.faceit.com"
+    ],
+    "ping_hosts": [
+      "eu.ping.faceit.com",
+      "de.eu.ping.faceit.com",
+      "fi.eu.ping.faceit.com",
+      "se.eu.ping.faceit.com",
+      "ru.eu.ping.faceit.com",
+      "kz.eu.ping.faceit.com",
+      "nl.eu.ping.faceit.com",
+      "fr.eu.ping.faceit.com",
+      "uk.eu.ping.faceit.com"
+    ],
+    "bypass_hosts": [
+      "www.faceit.com",
+      "api.faceit.com",
+      "accounts.faceit.com",
+      "cdn-frontend.faceit-cdn.net"
+    ]
+  },
+  "geoip": {
+    "mmdb_path": "GeoLite2-City.mmdb",
+    "cache_file": "geoip_cache.json",
+    "auto_download_if_missing": true,
+    "mmdb_download_urls": [
+      "https://github.com/P3TERX/GeoLite.mmdb/raw/download/GeoLite2-City.mmdb",
+      "https://raw.githubusercontent.com/P3TERX/GeoLite.mmdb/download/GeoLite2-City.mmdb"
+    ],
+    "http_fallback_enabled": true,
+    "http_fallback_url": "http://ip-api.com/json/{ip}?fields=status,message,country,city",
+    "http_timeout_sec": 3.0,
+    "http_max_retries": 2,
+    "http_min_interval_sec": 1.4,
+    "negative_cache_ttl_sec": 3600,
+    "error_cache_ttl_sec": 300
+  },
+  "control": {
+    "listen_host": "127.0.0.1",
+    "port": 9090,
+    "auth_token": "CHANGE_ME_TO_A_STRONG_RANDOM_TOKEN"
+  },
+  "updater": {
+    "enabled": true,
+    "github_repo": "zloybik/Only-Vladivostok-Server-Faceit-V2",
+    "timeout_sec": 5.0
+  },
+  "delay": {
+    "global_enabled": true,
+    "extra_delay_ms": 1000,
+    "delay_direction": "split"
+  },
+  "visual_ping": {
+    "enabled": false,
+    "visual_ping_offset_ms": 0,
+    "display_ping_override_ms": null,
+    "min_display_ping_ms": 1
+  },
+  "process_filter": {
+    "enabled": true,
+    "target_processes": [
+      "faceitclient.exe",
+      "faceitservice.exe"
+    ],
+    "unmatched_action": "bypass",
+    "match_icmp": false,
+    "refresh_interval_ms": 250,
+    "cache_ttl_sec": 5.0
+  },
+  "bypass_cities": [
+    "Vladivostok"
+  ],
+  "bypass_ips": [
+    "127.0.0.0/8",
+    "10.0.0.0/8",
+    "172.16.0.0/12",
+    "192.168.0.0/16",
+    "169.254.0.0/16",
+    "1.1.1.1",
+    "8.8.8.8"
+  ],
+  "delayed_rules": {
+    "countries": [
+      "Germany",
+      "Finland",
+      "Sweden",
+      "France",
+      "United Kingdom",
+      "Poland",
+      "Spain",
+      "Romania",
+      "Kazakhstan"
+    ],
+    "cities": [
+      "Yekaterinburg",
+      "Moscow",
+      "Novosibirsk"
+    ],
+    "ips": []
+  }
+}

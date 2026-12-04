@@ -1,0 +1,1222 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PATHFINDER - WinDivert Relay</title>
+  <style>
+    :root {
+      --bg: #111111;
+      --outer-bg: #0a0a0a;
+      --card-bg: #181818;
+      --border: #333333;
+      --border-focus: #555555;
+      --text: #eeeeee;
+      --text-muted: #888888;
+      --accent: #ffffff;
+      --green: #4ade80;
+      --red: #f87171;
+      --yellow: #facc15;
+      --blue: #60a5fa;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      min-height: 100vh;
+      background: var(--outer-bg);
+      color: var(--text);
+      font-family: "Hiragino Sans", "Yu Gothic UI", "Meiryo", Arial, sans-serif;
+      font-size: 12px;
+      line-height: 1.4;
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+      padding: 24px 12px;
+      user-select: none;
+    }
+
+    .app-shell {
+      width: 100%;
+      max-width: 390px;
+      background: var(--bg);
+      border: 1px solid #262626;
+      border-radius: 10px;
+      padding: 14px;
+      box-shadow: 0 18px 50px rgba(0, 0, 0, 0.7);
+    }
+
+    /* Header */
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 10px;
+    }
+    .header-brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .header img {
+      width: 34px;
+      height: 44px;
+      object-fit: contain;
+      filter: grayscale(1);
+    }
+    .header-text h1 {
+      font-size: 14px;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+      color: #fff;
+    }
+    .header-text p {
+      font-size: 10px;
+      color: var(--text-muted);
+      letter-spacing: 0.08em;
+    }
+
+    .header-controls {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .help-btn {
+      width: 24px;
+      height: 24px;
+      border-radius: 4px;
+      background: #222;
+      border: 1px solid #3a3a3a;
+      color: #aaa;
+      font-size: 11px;
+      font-weight: 800;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: all 0.15s;
+    }
+    .help-btn:hover, .help-btn.active {
+      background: #fff;
+      color: #111;
+      border-color: #fff;
+    }
+    .about-box {
+      display: none;
+      background: #151515;
+      border: 1px solid #333;
+      border-radius: 6px;
+      padding: 10px 12px;
+      margin-bottom: 10px;
+      font-size: 11px;
+      line-height: 1.5;
+      color: #ccc;
+    }
+    .about-box.open {
+      display: block;
+      animation: pf-tab-in 0.15s ease-out;
+    }
+    .about-box h2 {
+      font-size: 11px;
+      font-weight: 800;
+      color: #fff;
+      margin-bottom: 5px;
+      letter-spacing: 0.04em;
+    }
+    .about-box ul {
+      padding-left: 16px;
+      margin: 4px 0 6px;
+    }
+    .about-box li { margin-bottom: 3px; }
+    .about-safe {
+      color: var(--green);
+      font-size: 10px;
+      margin-top: 6px;
+      padding-top: 6px;
+      border-top: 1px solid #252525;
+    }
+
+    .lang-switch {
+      display: flex;
+      gap: 2px;
+      background: #222;
+      border: 1px solid #3a3a3a;
+      border-radius: 4px;
+      padding: 2px;
+    }
+    .lang-btn {
+      background: transparent;
+      border: none;
+      border-radius: 3px;
+      color: #888;
+      font-size: 10px;
+      font-weight: 800;
+      padding: 3px 8px;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .lang-btn:hover { color: #fff; }
+    .lang-btn.active { background: #fff; color: #111; }
+
+    /* Tabs */
+    .nav-tabs {
+      display: flex;
+      gap: 4px;
+      background: #1c1c1c;
+      padding: 3px;
+      border-radius: 6px;
+      border: 1px solid #2d2d2d;
+      margin-bottom: 12px;
+    }
+    .tab-btn {
+      flex: 1;
+      background: transparent;
+      border: none;
+      border-radius: 4px;
+      color: #888;
+      padding: 6px 4px;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      text-align: center;
+      transition: background 0.15s, color 0.15s;
+    }
+    .tab-btn:hover { color: #fff; background: #252525; }
+    .tab-btn.active {
+      color: #fff;
+      background: #333333;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+    }
+
+    .tab-pane { display: none; }
+    .tab-pane.active {
+      display: block;
+      animation: pf-tab-in 0.15s ease-out;
+    }
+    @keyframes pf-tab-in {
+      from { opacity: 0; transform: translateY(4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .section-title {
+      font-size: 10px;
+      font-weight: 800;
+      color: var(--text-muted);
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      margin: 6px 0 6px 2px;
+    }
+
+    .card {
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .row-info { flex: 1; min-width: 0; }
+    .row-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: #f3f3f3;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .row-sub {
+      font-size: 10px;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+
+    .badge-locked {
+      background: #252525;
+      color: #aaa;
+      font-size: 9px;
+      font-weight: 700;
+      padding: 2px 6px;
+      border-radius: 3px;
+      border: 1px solid #444;
+    }
+    .badge-live {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--green);
+      display: inline-block;
+      box-shadow: 0 0 6px rgba(74, 222, 128, 0.6);
+    }
+
+    /* Switch */
+    .switch {
+      position: relative;
+      display: inline-block;
+      width: 36px;
+      height: 20px;
+      flex-shrink: 0;
+    }
+    .switch input { opacity: 0; width: 0; height: 0; }
+    .slider {
+      position: absolute;
+      cursor: pointer;
+      inset: 0;
+      background-color: #2c2c2c;
+      border: 1px solid #444;
+      transition: 0.2s;
+      border-radius: 20px;
+    }
+    .slider:before {
+      position: absolute;
+      content: "";
+      height: 12px;
+      width: 12px;
+      left: 3px;
+      bottom: 3px;
+      background-color: #aaa;
+      transition: 0.2s;
+      border-radius: 50%;
+    }
+    input:checked + .slider {
+      background-color: #fff;
+      border-color: #fff;
+    }
+    input:checked + .slider:before {
+      transform: translateX(16px);
+      background-color: #111;
+    }
+
+    /* Inputs */
+    .num-input, .text-input, .select-input {
+      background: #252525;
+      border: 1px solid #444;
+      border-radius: 4px;
+      color: #fff;
+      font-family: inherit;
+      font-size: 11px;
+      padding: 5px 8px;
+    }
+    .num-input {
+      width: 68px;
+      font-family: monospace;
+      font-weight: 700;
+      text-align: center;
+    }
+    .text-input { width: 100%; }
+    .num-input:focus, .text-input:focus, .select-input:focus {
+      outline: none;
+      border-color: #888;
+    }
+
+    /* Status box */
+    .status-box {
+      background: #141414;
+      border: 1px solid #2a2a2a;
+      border-radius: 5px;
+      padding: 8px 10px;
+      font-size: 11px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 10px;
+    }
+    .status-indicator {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-weight: 700;
+    }
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #777;
+    }
+    .status-dot.active {
+      background: var(--green);
+      box-shadow: 0 0 6px rgba(74, 222, 128, 0.55);
+    }
+    .status-dot.off {
+      background: var(--yellow);
+      box-shadow: 0 0 6px rgba(250, 204, 21, 0.55);
+    }
+    .status-dot.err {
+      background: var(--red);
+      box-shadow: 0 0 6px rgba(248, 113, 113, 0.55);
+    }
+
+    /* Region & Ping tables */
+    .ping-table {
+      width: 100%;
+      font-size: 11px;
+      border-collapse: collapse;
+    }
+    .ping-table tr { border-bottom: 1px solid #252525; transition: background 0.12s; }
+    .ping-table tr.clickable-row { cursor: pointer; }
+    .ping-table tr.clickable-row:hover { background: #222222; }
+    .ping-table tr:last-child { border-bottom: none; }
+    .ping-table td { padding: 7px 4px; vertical-align: middle; }
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      margin: 6px 0 6px 2px;
+    }
+    .section-head .section-title { margin: 0; }
+    .mini-actions { display: flex; gap: 4px; }
+    .mini-btn {
+      background: #222;
+      border: 1px solid #3a3a3a;
+      border-radius: 3px;
+      color: #aaa;
+      font-size: 9px;
+      font-weight: 700;
+      padding: 2px 6px;
+      cursor: pointer;
+    }
+    .mini-btn:hover { color: #fff; border-color: #666; }
+    .ping-name { color: #ddd; font-weight: 600; }
+    .ping-sub { font-size: 10px; color: var(--text-muted); margin-left: 4px; font-weight: 400; }
+    .ping-val {
+      text-align: right;
+      font-family: monospace;
+      font-weight: 700;
+      color: #fff;
+      white-space: nowrap;
+    }
+    .ping-badge {
+      font-size: 9px;
+      font-family: monospace;
+      font-weight: 700;
+      padding: 2px 6px;
+      border-radius: 3px;
+      cursor: pointer;
+      border: 1px solid transparent;
+      transition: opacity 0.15s;
+    }
+    .ping-badge:hover { opacity: 0.85; }
+    .ping-badge.exempt {
+      background: #18331f;
+      color: #4ade80;
+      border-color: #23542f;
+    }
+    .ping-badge.penalized {
+      background: #311c1c;
+      color: #f87171;
+      border-color: #542929;
+    }
+    .ping-badge.neutral {
+      background: #222;
+      color: #999;
+      border-color: #3a3a3a;
+    }
+
+    /* Buttons */
+    .btn {
+      width: 100%;
+      background: #252525;
+      border: 1px solid #444;
+      border-radius: 5px;
+      color: #fff;
+      padding: 7px 10px;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    .btn:hover { background: #333333; border-color: #666; }
+    .btn-sm { width: auto; padding: 5px 10px; }
+    .btn-panic {
+      background: #311c1c;
+      border-color: #7f2d2d;
+      color: #fca5a5;
+    }
+    .btn-panic:hover { background: #472323; border-color: #f87171; color: #fff; }
+
+    .preset-row { display: flex; gap: 5px; }
+    .preset-btn {
+      flex: 1;
+      background: #222;
+      border: 1px solid #3a3a3a;
+      border-radius: 4px;
+      color: #aaa;
+      font-family: monospace;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 5px 0;
+      cursor: pointer;
+    }
+    .preset-btn:hover { color: #fff; border-color: #666; }
+    .preset-btn.active { background: #fff; color: #111; border-color: #fff; }
+
+    .chip-list { display: flex; flex-wrap: wrap; gap: 6px; }
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      background: #222;
+      border: 1px solid #3c3c3c;
+      border-radius: 4px;
+      padding: 3px 7px;
+      font-family: monospace;
+      font-size: 11px;
+      color: #eee;
+    }
+    .chip button {
+      background: none;
+      border: none;
+      color: #888;
+      cursor: pointer;
+      font-size: 12px;
+      line-height: 1;
+    }
+    .chip button:hover { color: var(--red); }
+
+    .match-warn {
+      margin-top: 8px;
+      padding: 7px 9px;
+      border-radius: 5px;
+      background: rgba(250, 204, 21, 0.08);
+      border: 1px solid rgba(250, 204, 21, 0.35);
+      color: var(--yellow);
+      font-size: 10.5px;
+      font-weight: 700;
+      text-align: center;
+      line-height: 1.4;
+    }
+    .ping-wait-note {
+      margin-top: 6px;
+      padding: 6px 9px;
+      border-radius: 5px;
+      background: #161616;
+      border: 1px solid #2b2b2b;
+      color: #9ca3af;
+      font-size: 10px;
+      text-align: center;
+      line-height: 1.4;
+    }
+
+    .update-banner {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: rgba(74, 222, 128, 0.1);
+      border: 1px solid rgba(74, 222, 128, 0.45);
+      border-radius: 5px;
+      padding: 7px 10px;
+      margin-bottom: 10px;
+      font-size: 11px;
+      color: #86efac;
+    }
+    .update-banner.show { display: flex; }
+    .update-link {
+      background: #4ade80;
+      color: #111;
+      text-decoration: none;
+      font-size: 10px;
+      font-weight: 800;
+      padding: 3px 8px;
+      border-radius: 4px;
+      white-space: nowrap;
+    }
+    .update-link:hover { background: #86efac; }
+
+    .footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 10px;
+      color: #666;
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px solid #222;
+      font-family: monospace;
+    }
+    .footer a { color: #888; text-decoration: none; }
+    .footer a:hover { color: #fff; }
+
+    .toast {
+      position: fixed;
+      bottom: 18px;
+      left: 50%;
+      transform: translateX(-50%) translateY(8px);
+      background: #1f1f1f;
+      border: 1px solid #444;
+      color: #fff;
+      padding: 7px 14px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 600;
+      opacity: 0;
+      pointer-events: none;
+      transition: all 0.2s;
+      z-index: 99;
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Header -->
+    <div class="header">
+      <div class="header-brand">
+        <img src="/pathfinder-upper.png" alt="Pathfinder" />
+        <div class="header-text">
+          <h1>PATHFINDER</h1>
+          <p>WINDIVERT RELAY v2.0</p>
+        </div>
+      </div>
+      <div class="header-controls">
+        <button type="button" id="helpBtn" class="help-btn" title="About / How it works" onclick="toggleAbout()">?</button>
+        <div class="lang-switch">
+          <button type="button" class="lang-btn active" data-lang="ja" onclick="setLang('ja')">JA</button>
+          <button type="button" class="lang-btn" data-lang="en" onclick="setLang('en')">EN</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Collapsible About / Explanation box -->
+    <div id="aboutBox" class="about-box">
+      <h2 id="tAboutTitle">このツールについて</h2>
+      <p id="tAboutDesc"></p>
+      <ul id="tAboutSteps"></ul>
+      <div id="tAboutSafe" class="about-safe"></div>
+    </div>
+
+    <!-- Update banner (shown only when a newer GitHub Release exists) -->
+    <div id="updateBanner" class="update-banner">
+      <span id="updateText">Update available</span>
+      <a id="updateLink" class="update-link" href="#" target="_blank" rel="noopener">Download</a>
+    </div>
+
+    <!-- Status strip -->
+    <div class="status-box">
+      <div class="status-indicator">
+        <span id="statusDot" class="status-dot"></span>
+        <span id="statusText">Connecting...</span>
+      </div>
+      <span id="statusMeta" style="color:#888; font-family:monospace; font-size:10px;">127.0.0.1:9090</span>
+    </div>
+
+    <!-- Tabs -->
+    <div class="nav-tabs">
+      <button type="button" class="tab-btn active" data-tab="tab-servers" id="tabBtnServers">サーバー</button>
+      <button type="button" class="tab-btn" data-tab="tab-delay" id="tabBtnDelay">遅延</button>
+      <button type="button" class="tab-btn" data-tab="tab-process" id="tabBtnProcess">プロセス</button>
+      <button type="button" class="tab-btn" data-tab="tab-live" id="tabBtnLive">ライブ</button>
+    </div>
+
+    <!-- TAB 1: SERVERS -->
+    <div class="tab-pane active" id="tab-servers">
+      <div class="section-title" id="tSecPriority">サーバー選択</div>
+      <div class="card">
+        <div class="row">
+          <div class="row-info">
+            <div class="row-title">
+              <span class="badge-live"></span>
+              <span id="tVladTitle">ウラジオストク</span>
+            </div>
+            <div class="row-sub" id="tVladSub">常に優先（遅延追加なし / 0ms）</div>
+          </div>
+          <span class="badge-locked" id="tVladBadge">ACTIVE</span>
+        </div>
+
+        <div class="row">
+          <div class="row-info">
+            <div class="row-title">
+              <span id="tNskTitle">ノボシビルスク許可</span>
+              <span id="nskStateBadge" class="ping-badge exempt">許可 0ms</span>
+            </div>
+            <div class="row-sub" id="tNskSub">オン = 0ms許可 / オフ = BAN (+1000ms)</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="allowNovosibirsk" onchange="toggleAllowNovosibirsk(this.checked)" />
+            <span class="slider"></span>
+          </label>
+        </div>
+      </div>
+
+      <div class="section-head">
+        <div class="section-title" id="tSecRegions">サーバーBAN一覧（行クリックで切替）</div>
+        <div class="mini-actions">
+          <button type="button" class="mini-btn" id="btnBanAll" onclick="setAllRegions(true)">全てBAN</button>
+          <button type="button" class="mini-btn" id="btnAllowAll" onclick="setAllRegions(false)">全て許可</button>
+        </div>
+      </div>
+      <div class="card" style="padding: 4px 10px;">
+        <table class="ping-table">
+          <tbody id="regionTableBody"></tbody>
+        </table>
+      </div>
+
+      <button type="button" class="btn btn-panic" id="btnPanic" onclick="panicReset()">
+        緊急リセット (PANIC 0ms)
+      </button>
+      <div id="tMatchWarn" class="match-warn">
+        ⚠ マッチが見つかったら、忘れずにこのプログラムを終了してください！
+      </div>
+      <div id="tPingWaitNote" class="ping-wait-note">
+        ℹ Pingはすぐには更新されません。変更後はアンチチートを再起動して5〜10分ほど待ってください。
+      </div>
+    </div>
+
+    <!-- TAB 2: DELAY -->
+    <div class="tab-pane" id="tab-delay">
+      <div class="section-title" id="tSecDelay">遅延エンジン設定</div>
+      <div class="card">
+        <div class="row">
+          <div class="row-info">
+            <div class="row-title" id="tGlobalTitle">全体遅延を有効化</div>
+            <div class="row-sub" id="tGlobalSub">オフにすると全サーバーが0msになります</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="globalEnabledSwitch" onchange="toggleGlobal(this.checked)" />
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div class="preset-row">
+          <button type="button" class="preset-btn" data-ms="0" onclick="setDelayPreset(0)">0</button>
+          <button type="button" class="preset-btn" data-ms="300" onclick="setDelayPreset(300)">300</button>
+          <button type="button" class="preset-btn" data-ms="500" onclick="setDelayPreset(500)">500</button>
+          <button type="button" class="preset-btn" data-ms="1000" onclick="setDelayPreset(1000)">1000</button>
+          <button type="button" class="preset-btn" data-ms="1500" onclick="setDelayPreset(1500)">1500</button>
+        </div>
+
+        <div class="row">
+          <input id="delayInput" type="number" min="0" max="5000" step="50" class="num-input" value="1000" />
+          <select id="dirSelect" class="select-input" style="flex:1;">
+            <option value="split">split (50/50)</option>
+            <option value="outbound">outbound</option>
+            <option value="inbound">inbound</option>
+          </select>
+          <button type="button" class="btn btn-sm" id="tBtnApply" onclick="applyDelaySettings()">適用</button>
+        </div>
+      </div>
+
+      <div class="section-title" id="tSecCustom">カスタムルール追加</div>
+      <div class="card">
+        <select id="customTarget" class="select-input" style="width:100%;">
+          <option value="delayed_cities">Delay City</option>
+          <option value="delayed_countries">Delay Country</option>
+          <option value="bypass_cities">Bypass City (0ms)</option>
+          <option value="delayed_ips">Delay IP / CIDR</option>
+          <option value="bypass_ips">Bypass IP / CIDR</option>
+        </select>
+        <div class="row">
+          <input id="customValue" class="text-input" placeholder="e.g. Poland, 1.2.3.4" />
+          <button type="button" class="btn btn-sm" id="tBtnAddRule" onclick="addCustomRule()">追加</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 3: PROCESS -->
+    <div class="tab-pane" id="tab-process">
+      <div class="section-title" id="tSecProc">プロセスフィルター</div>
+      <div class="card">
+        <div class="row">
+          <div class="row-info">
+            <div class="row-title" id="tProcTitle">対象プロセスのみ遅延</div>
+            <div class="row-sub" id="tProcSub">ブラウザ等の無関係な通信は常に0ms</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="procEnabledSwitch" onchange="toggleProcessFilter(this.checked)" />
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div id="procChips" class="chip-list"></div>
+
+        <div class="row">
+          <input id="procInput" class="text-input" placeholder="cs2.exe" />
+          <button type="button" class="btn btn-sm" id="tBtnAddProc" onclick="addProcess()">追加</button>
+        </div>
+      </div>
+
+      <div class="section-title" id="tSecStats">ソケット / パケット統計</div>
+      <div class="card" style="gap:6px;">
+        <div class="row"><span class="row-sub">Delayed Packets</span><span id="stDelayed" class="ping-val">0</span></div>
+        <div class="row"><span class="row-sub">Bypassed (Other Apps)</span><span id="stBypassed" class="ping-val">0</span></div>
+        <div class="row"><span class="row-sub">Held in Queue</span><span id="stHeld" class="ping-val">0</span></div>
+        <div class="row"><span class="row-sub">Sockets (TCP / UDP)</span><span id="stSockets" class="ping-val">0 / 0</span></div>
+        <div class="row"><span class="row-sub">GeoIP Cache</span><span id="stGeo" class="ping-val">0</span></div>
+      </div>
+    </div>
+
+    <!-- TAB 4: LIVE -->
+    <div class="tab-pane" id="tab-live">
+      <div class="section-title" id="tSecLive">検出されたサーバー（リアルタイム）</div>
+      <div class="card" style="padding: 6px 12px;">
+        <table class="ping-table">
+          <tbody id="liveTableBody">
+            <tr><td class="row-sub">Waiting for packets...</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <button type="button" class="btn" id="tBtnRefresh" onclick="refreshStatus()">更新</button>
+    </div>
+
+    <!-- Footer -->
+    <div class="footer">
+      <span id="footerMmdb">MMDB: loading...</span>
+      <a id="footerRepo" href="https://github.com/zloybik/Only-Vladivostok-Server-Faceit-V2" target="_blank" rel="noopener">v2.0.0 | GitHub</a>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    const AUTH_TOKEN = "__RELAY_AUTH_TOKEN__";
+
+    const REGIONS = [
+      { kind: "city", name: "Moscow", ja: "モスクワ", en: "Moscow" },
+      { kind: "city", name: "Yekaterinburg", ja: "エカテリンブルク", en: "Yekaterinburg" },
+      { kind: "country", name: "Kazakhstan", ja: "カザフスタン", en: "Kazakhstan" },
+      { kind: "country", name: "Germany", ja: "ドイツ", en: "Germany" },
+      { kind: "country", name: "Finland", ja: "フィンランド", en: "Finland" },
+      { kind: "country", name: "Sweden", ja: "スウェーデン", en: "Sweden" },
+      { kind: "country", name: "France", ja: "フランス", en: "France" },
+      { kind: "country", name: "United Kingdom", ja: "イギリス (UK)", en: "United Kingdom" },
+      { kind: "country", name: "The Netherlands", ja: "オランダ", en: "Netherlands" },
+      { kind: "country", name: "Poland", ja: "ポーランド", en: "Poland" },
+      { kind: "country", name: "Spain", ja: "スペイン", en: "Spain" },
+      { kind: "country", name: "Romania", ja: "ルーマニア", en: "Romania" }
+    ];
+
+    const I18N = {
+      ja: {
+        tabServers: "サーバー",
+        tabDelay: "遅延",
+        tabProcess: "プロセス",
+        tabLive: "ライブ",
+        secPriority: "サーバー選択",
+        vladTitle: "ウラジオストク",
+        vladSub: "常に優先（遅延追加なし / 0ms）",
+        nskTitle: "ノボシビルスク許可",
+        nskSub: "オン = 0ms許可 / オフ = BAN (+1000ms)",
+        secRegions: "サーバーBAN一覧（行クリックで切替）",
+        btnBanAll: "全てBAN",
+        btnAllowAll: "全て許可",
+        btnPanic: "緊急リセット (PANIC 0ms)",
+        secDelay: "遅延エンジン設定",
+        globalTitle: "全体遅延を有効化",
+        globalSub: "オフにすると全サーバーが0msになります",
+        btnApply: "適用",
+        secCustom: "カスタムルール追加",
+        btnAdd: "追加",
+        secProc: "プロセスフィルター",
+        procTitle: "対象プロセスのみ遅延",
+        procSub: "ブラウザ等の無関係な通信は常に0ms",
+        secStats: "ソケット / パケット統計",
+        secLive: "検出されたサーバー（リアルタイム）",
+        btnRefresh: "今すぐ更新",
+        statusActive: "稼働中",
+        statusOff: "遅延オフ (0ms)",
+        statusErr: "未接続",
+        passLbl: "許可 0ms",
+        banPrefix: "BAN",
+        noLive: "まだ通信がありません",
+        aboutTitle: "PATHFINDER とは？",
+        aboutDesc: "FACEIT のサーバー測定通信（faceitservice.exe / faceitclient.exe）の宛先地域をオフラインGeoIPで判別し、不要なリージョンだけに +1000ms のネットワーク遅延を追加するローカルツールです。",
+        aboutSteps: [
+          "1. サーバー一覧で行をクリックして BAN（+1000ms） / 許可（0ms）を切り替えます。",
+          "2. 反映されない場合は FACEIT アンチチートを1回再起動し、数分待ちます。",
+          "3. マッチが見つかったら「緊急リセット」を押すか、コンソールを Ctrl+C で終了してください。",
+          "4. もし何らかの理由でウラジオストクのpingが200ms前後になる場合は、FACEITに対してExitLagを使うか、プロバイダに経路について問い合わせてみてください。"
+        ],
+        aboutSafe: "※ 通信先IPのみを判別する純粋なネットワーク遅延です。ゲームメモリ読取・DLLインジェクト・通信内容の改ざんは一切行いません。ブラウザ等の他アプリは常に0msです。",
+        matchWarn: "⚠ マッチが見つかったら、忘れずにこのプログラムを終了してください！",
+        pingWaitNote: "ℹ Pingはすぐには更新されません。変更後はアンチチートを再起動して5〜10分ほど待ってください。",
+        updateAvail: "新しいバージョンが利用可能です",
+        updateBtn: "ダウンロード"
+      },
+      en: {
+        tabServers: "Servers",
+        tabDelay: "Delay",
+        tabProcess: "Process",
+        tabLive: "Live",
+        secPriority: "Server Selection",
+        vladTitle: "Vladivostok",
+        vladSub: "Always priority (no delay / 0ms)",
+        nskTitle: "Allow Novosibirsk",
+        nskSub: "ON = Allow 0ms / OFF = BAN (+1000ms)",
+        secRegions: "Server Ban List (Click any row to toggle)",
+        btnBanAll: "Ban All",
+        btnAllowAll: "Allow All",
+        btnPanic: "PANIC RESET (0ms + Flush)",
+        secDelay: "Delay Engine",
+        globalTitle: "Enable Global Delay",
+        globalSub: "When OFF, all servers pass at 0ms",
+        btnApply: "Apply",
+        secCustom: "Add Custom Rule",
+        btnAdd: "Add",
+        secProc: "Process Filter",
+        procTitle: "Delay Target Processes Only",
+        procSub: "Browsers and unrelated apps stay at 0ms",
+        secStats: "Socket / Packet Stats",
+        secLive: "Live Detected Servers",
+        btnRefresh: "Refresh Now",
+        statusActive: "ACTIVE",
+        statusOff: "DELAY OFF (0ms)",
+        statusErr: "OFFLINE",
+        passLbl: "ALLOW 0ms",
+        banPrefix: "BAN",
+        noLive: "No external packets yet.",
+        aboutTitle: "What does PATHFINDER do?",
+        aboutDesc: "This local tool classifies destination IPs of FACEIT ping probes (faceitservice.exe / faceitclient.exe) using an offline GeoIP database and adds +1000ms network delay only to selected server regions.",
+        aboutSteps: [
+          "1. Click any server row to toggle BAN (+1000ms) or ALLOW (0ms).",
+          "2. Restart FACEIT Anti-Cheat once and wait a few minutes for ping bars to refresh.",
+          "3. Click PANIC RESET (or press Ctrl+C in the console) as soon as you find a match.",
+          "4. If your ping to Vladivostok is somehow ~200ms, either use ExitLag on FACEIT or contact your ISP about routing."
+        ],
+        aboutSafe: "Pure network-level delay by destination IP only. No game memory access, no DLL injection, no packet payload tampering. Browsers and unrelated apps always stay at 0ms.",
+        matchWarn: "⚠ Don't forget to close this program as soon as you find a match!",
+        pingWaitNote: "ℹ Pings do not update instantly — after changing rules, restart FACEIT AC once and wait 5-10 minutes.",
+        updateAvail: "New update available",
+        updateBtn: "Download"
+      }
+    };
+
+    let currentLang = localStorage.getItem("pf_ui_lang") || "ja";
+    let latestStatus = null;
+
+    function tr() { return I18N[currentLang] || I18N.ja; }
+
+    function showToast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.classList.add("show");
+      clearTimeout(el._t);
+      el._t = setTimeout(() => el.classList.remove("show"), 2000);
+    }
+
+    function setLang(lang) {
+      currentLang = lang;
+      localStorage.setItem("pf_ui_lang", lang);
+      document.querySelectorAll(".lang-btn").forEach(b => {
+        b.classList.toggle("active", b.dataset.lang === lang);
+      });
+      const t = tr();
+      document.getElementById("tabBtnServers").textContent = t.tabServers;
+      document.getElementById("tabBtnDelay").textContent = t.tabDelay;
+      document.getElementById("tabBtnProcess").textContent = t.tabProcess;
+      document.getElementById("tabBtnLive").textContent = t.tabLive;
+      document.getElementById("tSecPriority").textContent = t.secPriority;
+      document.getElementById("tVladTitle").textContent = t.vladTitle;
+      document.getElementById("tVladSub").textContent = t.vladSub;
+      document.getElementById("tNskTitle").textContent = t.nskTitle;
+      document.getElementById("tNskSub").textContent = t.nskSub;
+      document.getElementById("tSecRegions").textContent = t.secRegions;
+      document.getElementById("btnBanAll").textContent = t.btnBanAll;
+      document.getElementById("btnAllowAll").textContent = t.btnAllowAll;
+      document.getElementById("btnPanic").textContent = t.btnPanic;
+      document.getElementById("tSecDelay").textContent = t.secDelay;
+      document.getElementById("tGlobalTitle").textContent = t.globalTitle;
+      document.getElementById("tGlobalSub").textContent = t.globalSub;
+      document.getElementById("tBtnApply").textContent = t.btnApply;
+      document.getElementById("tSecCustom").textContent = t.secCustom;
+      document.getElementById("tBtnAddRule").textContent = t.btnAdd;
+      document.getElementById("tSecProc").textContent = t.secProc;
+      document.getElementById("tProcTitle").textContent = t.procTitle;
+      document.getElementById("tProcSub").textContent = t.procSub;
+      document.getElementById("tBtnAddProc").textContent = t.btnAdd;
+      document.getElementById("tSecStats").textContent = t.secStats;
+      document.getElementById("tSecLive").textContent = t.secLive;
+      document.getElementById("tBtnRefresh").textContent = t.btnRefresh;
+      document.getElementById("tAboutTitle").textContent = t.aboutTitle;
+      document.getElementById("tAboutDesc").textContent = t.aboutDesc;
+      document.getElementById("tAboutSteps").innerHTML = t.aboutSteps.map(s => `<li>${s}</li>`).join("");
+      document.getElementById("tAboutSafe").textContent = t.aboutSafe;
+      document.getElementById("tMatchWarn").textContent = t.matchWarn;
+      document.getElementById("tPingWaitNote").textContent = t.pingWaitNote;
+      if (latestStatus) render(latestStatus);
+    }
+
+    function toggleAbout() {
+      const box = document.getElementById("aboutBox");
+      const btn = document.getElementById("helpBtn");
+      const isOpen = box.classList.toggle("open");
+      btn.classList.toggle("active", isOpen);
+    }
+
+    // Tab switching
+    document.querySelectorAll(".tab-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+        document.querySelectorAll(".tab-pane").forEach(p => p.classList.remove("active"));
+        btn.classList.add("active");
+        document.getElementById(btn.dataset.tab).classList.add("active");
+      });
+    });
+
+    async function api(method, path, body) {
+      const opts = {
+        method,
+        headers: { "Authorization": "Bearer " + AUTH_TOKEN }
+      };
+      if (body !== undefined) {
+        opts.headers["Content-Type"] = "application/json";
+        opts.body = JSON.stringify(body);
+      }
+      const res = await fetch(path, opts);
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      return res.json();
+    }
+
+    function lowerSet(arr) {
+      return new Set((arr || []).map(x => String(x).trim().toLowerCase()));
+    }
+
+    function render(st) {
+      latestStatus = st;
+      const t = tr();
+
+      const dot = document.getElementById("statusDot");
+      dot.className = "status-dot " + (st.global_enabled ? "active" : "off");
+      document.getElementById("statusText").textContent =
+        st.global_enabled ? `${t.statusActive} (+${st.extra_delay_ms}ms)` : t.statusOff;
+      document.getElementById("statusMeta").textContent =
+        `del:${st.packets_delayed || 0} | held:${st.held_packets || 0}`;
+
+      // Novosibirsk switch: checked = ALLOWED (NOT in delayed_cities)
+      const delayedCities = lowerSet(st.delayed_rules?.cities);
+      const delayedCountries = lowerSet(st.delayed_rules?.countries);
+      const nskAllowed = !delayedCities.has("novosibirsk");
+      document.getElementById("allowNovosibirsk").checked = nskAllowed;
+      const nskBadge = document.getElementById("nskStateBadge");
+      nskBadge.className = "ping-badge " + (nskAllowed ? "exempt" : "penalized");
+      nskBadge.textContent = nskAllowed ? t.passLbl : `${t.banPrefix} +${st.extra_delay_ms}ms`;
+
+      // Region list (entire row clickable)
+      const tbody = document.getElementById("regionTableBody");
+      tbody.innerHTML = REGIONS.map(r => {
+        const key = r.name.toLowerCase();
+        const isDelayed = r.kind === "city" ? delayedCities.has(key) : delayedCountries.has(key);
+        const label = currentLang === "ja" ? r.ja : r.en;
+        const badgeCls = isDelayed ? "penalized" : "exempt";
+        const badgeTxt = isDelayed
+          ? (st.global_enabled ? `${t.banPrefix} +${st.extra_delay_ms}ms` : "ARMED")
+          : t.passLbl;
+        const safeName = r.name.replace(/'/g, "\\'");
+        return `
+          <tr class="clickable-row" onclick="toggleRegion('${r.kind}', '${safeName}', ${isDelayed})">
+            <td class="ping-name">${label}<span class="ping-sub">${r.name}</span></td>
+            <td class="ping-val">
+              <span class="ping-badge ${badgeCls}">${badgeTxt}</span>
+            </td>
+          </tr>
+        `;
+      }).join("");
+
+      // Delay tab
+      document.getElementById("globalEnabledSwitch").checked = !!st.global_enabled;
+      const dIn = document.getElementById("delayInput");
+      if (document.activeElement !== dIn) dIn.value = st.extra_delay_ms;
+      const dSel = document.getElementById("dirSelect");
+      if (document.activeElement !== dSel) dSel.value = st.delay_direction;
+      document.querySelectorAll(".preset-btn").forEach(b => {
+        b.classList.toggle("active", Number(b.dataset.ms) === Number(st.extra_delay_ms));
+      });
+
+      // Process tab
+      const pf = st.process_filter || {};
+      document.getElementById("procEnabledSwitch").checked = !!pf.enabled;
+      const procs = pf.target_processes || [];
+      document.getElementById("procChips").innerHTML = procs.map(p =>
+        `<span class="chip">${p}<button type="button" onclick="removeProcess('${p.replace(/'/g, "\\'")}')">&times;</button></span>`
+      ).join("");
+
+      document.getElementById("stDelayed").textContent = (st.packets_delayed || 0).toLocaleString();
+      document.getElementById("stBypassed").textContent = (st.packets_bypassed_process || 0).toLocaleString();
+      document.getElementById("stHeld").textContent = st.held_packets || 0;
+      document.getElementById("stSockets").textContent =
+        `${st.cached_tcp_sockets || 0} / ${st.cached_udp_sockets || 0}`;
+      document.getElementById("stGeo").textContent =
+        `${st.cached_ips || 0} IPs`;
+
+      // Live tab
+      const peers = st.telemetry_peers || [];
+      const lbody = document.getElementById("liveTableBody");
+      if (!peers.length) {
+        lbody.innerHTML = `<tr><td class="row-sub">${t.noLive}</td></tr>`;
+      } else {
+        lbody.innerHTML = peers.map(p => {
+          const isDel = (p.real_delay_ms || 0) > 0;
+          const badge = isDel
+            ? `<span class="ping-badge penalized">+${p.real_delay_ms}ms</span>`
+            : `<span class="ping-badge exempt">0ms</span>`;
+          const rtt = p.measured_rtt_ms != null ? `${Math.round(p.measured_rtt_ms)}ms` : "-";
+          return `
+            <tr>
+              <td>
+                <div class="ping-name">${p.location}</div>
+                <div class="row-sub" style="font-family:monospace;">${p.ip}</div>
+              </td>
+              <td class="ping-val">${rtt} ${badge}</td>
+            </tr>
+          `;
+        }).join("");
+      }
+
+      document.getElementById("footerMmdb").textContent = st.mmdb_loaded
+        ? `MMDB: READY (${st.mmdb_build_date || "-"})`
+        : "MMDB: HTTP FALLBACK";
+
+      const upd = st.update || {};
+      const uBanner = document.getElementById("updateBanner");
+      if (upd.update_available && upd.latest_version) {
+        uBanner.classList.add("show");
+        document.getElementById("updateText").textContent = `${t.updateAvail}: ${upd.latest_version}`;
+        const uLink = document.getElementById("updateLink");
+        uLink.href = upd.download_url || upd.release_url || "#";
+        uLink.textContent = t.updateBtn;
+      } else {
+        uBanner.classList.remove("show");
+      }
+      if (upd.repo_url) {
+        const repoEl = document.getElementById("footerRepo");
+        repoEl.href = upd.repo_url;
+        repoEl.textContent = `v${upd.current_version || "2.0.0"} | GitHub`;
+      }
+    }
+
+    async function refreshStatus() {
+      try {
+        const res = await api("GET", "/status");
+        render(res.status);
+      } catch (e) {
+        document.getElementById("statusDot").className = "status-dot err";
+        document.getElementById("statusText").textContent = tr().statusErr;
+      }
+    }
+
+    async function toggleAllowNovosibirsk(allow) {
+      const mode = allow ? "remove" : "add";
+      const res = await api("POST", "/rules", {
+        target: "delayed_cities",
+        mode,
+        values: ["Novosibirsk"],
+        save: true
+      });
+      render(res.status);
+      showToast(allow ? "Novosibirsk -> 0ms (ALLOWED)" : "Novosibirsk -> DELAYED");
+    }
+
+    async function toggleRegion(kind, name, isDelayed) {
+      const target = kind === "city" ? "delayed_cities" : "delayed_countries";
+      const mode = isDelayed ? "remove" : "add";
+      const res = await api("POST", "/rules", { target, mode, values: [name], save: true });
+      render(res.status);
+      showToast(isDelayed ? `${name} -> ALLOW 0ms` : `${name} -> BAN +${res.status.extra_delay_ms}ms`);
+    }
+
+    async function setAllRegions(ban) {
+      const cities = REGIONS.filter(r => r.kind === "city").map(r => r.name);
+      const countries = REGIONS.filter(r => r.kind === "country").map(r => r.name);
+      const mode = ban ? "add" : "remove";
+      await api("POST", "/rules", { target: "delayed_cities", mode, values: cities, save: false });
+      const res = await api("POST", "/rules", { target: "delayed_countries", mode, values: countries, save: true });
+      render(res.status);
+      showToast(ban ? "All listed regions -> BAN" : "All listed regions -> ALLOW 0ms");
+    }
+
+    async function toggleGlobal(enabled) {
+      const payload = { global_enabled: enabled, save: true };
+      if (enabled && latestStatus && latestStatus.extra_delay_ms === 0) {
+        payload.extra_delay_ms = 1000;
+      }
+      const res = await api("POST", "/toggle", payload);
+      render(res.status);
+      showToast(enabled ? "Delay ON" : "Delay OFF (0ms)");
+    }
+
+    async function setDelayPreset(ms) {
+      const res = await api("POST", "/toggle", {
+        global_enabled: ms > 0,
+        extra_delay_ms: ms,
+        save: true
+      });
+      render(res.status);
+      showToast(`Delay: +${ms}ms`);
+    }
+
+    async function applyDelaySettings() {
+      const ms = Math.max(0, parseInt(document.getElementById("delayInput").value || "0", 10));
+      const dir = document.getElementById("dirSelect").value;
+      const res = await api("POST", "/toggle", {
+        global_enabled: ms > 0,
+        extra_delay_ms: ms,
+        delay_direction: dir,
+        save: true
+      });
+      render(res.status);
+      showToast(`Applied +${ms}ms (${dir})`);
+    }
+
+    async function panicReset() {
+      const res = await api("POST", "/panic", {});
+      render(res.status);
+      showToast("PANIC RESET: 0ms + flushed");
+    }
+
+    async function addCustomRule() {
+      const target = document.getElementById("customTarget").value;
+      const inp = document.getElementById("customValue");
+      const val = inp.value.trim();
+      if (!val) return;
+      const values = val.split(",").map(s => s.trim()).filter(Boolean);
+      const res = await api("POST", "/rules", { target, mode: "add", values, save: true });
+      inp.value = "";
+      render(res.status);
+      showToast(`Added ${values.join(", ")}`);
+    }
+
+    async function toggleProcessFilter(enabled) {
+      const res = await api("POST", "/process-filter", { enabled, save: true });
+      render(res.status);
+      showToast(`Process filter: ${enabled ? "ON" : "OFF"}`);
+    }
+
+    async function addProcess() {
+      const inp = document.getElementById("procInput");
+      const val = inp.value.trim();
+      if (!val) return;
+      const res = await api("POST", "/process-filter", {
+        mode: "add", target_processes: [val], save: true
+      });
+      inp.value = "";
+      render(res.status);
+      showToast(`Added ${val}`);
+    }
+
+    async function removeProcess(name) {
+      const res = await api("POST", "/process-filter", {
+        mode: "remove", target_processes: [name], save: true
+      });
+      render(res.status);
+      showToast(`Removed ${name}`);
+    }
+
+    setLang(currentLang);
+    refreshStatus();
+    setInterval(refreshStatus, 1500);
+  </script>
+</body>
+</html>

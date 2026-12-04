@@ -1,0 +1,2271 @@
+#!/usr/bin/env python3
+"""
+Transparent Windows IPv4 packet-level interceptor and GeoIP delay engine.
+Uses pydivert (WinDivert) for TCP/UDP/ICMP interception, MaxMind GeoLite2-City
+(.mmdb) with HTTP fallback + in-memory cache for GeoIP classification, and a
+local HTTP/JSON control API (127.0.0.1:9090) for live updates and panic reset.
+"""
+
+from __future__ import annotations
+
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import copy
+import ctypes
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import heapq
+import hmac
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import io
+import ipaddress
+import json
+import logging
+import os
+import re
+import signal
+import socket
+import sys
+import threading
+import time
+import traceback
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from urllib.parse import urlparse
+import webbrowser
+
+try:
+    import pydivert
+except ImportError:
+    pydivert = None  # type: ignore[assignment]
+
+try:
+    import geoip2.database
+    import geoip2.errors
+except ImportError:
+    geoip2 = None  # type: ignore[assignment]
+
+try:
+    import requests
+except ImportError:
+    requests = None  # type: ignore[assignment]
+
+try:
+    import psutil
+except ImportError:
+    psutil = None  # type: ignore[assignment]
+
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(message)s",
+    datefmt="%H:%M:%S",
+)
+log = logging.getLogger("windivert-relay")
+logging.getLogger("pydivert").setLevel(logging.WARNING)
+
+
+class Ansi:
+    RESET = "\033[0m"
+    BOLD = "\033[1m"
+    DIM = "\033[90m"
+    RED = "\033[91m"
+    GREEN = "\033[92m"
+    YELLOW = "\033[93m"
+    CYAN = "\033[96m"
+    WHITE = "\033[97m"
+
+
+def enable_windows_ansi() -> None:
+    """Enable ANSI escape colors and set a clean console window title on Windows."""
+    if os.name != "nt":
+        return
+    try:
+        kernel32 = ctypes.WinDLL("kernel32.dll")
+        # STD_OUTPUT_HANDLE = -11, ENABLE_VIRTUAL_TERMINAL_PROCESSING = 0x0004
+        handle = kernel32.GetStdHandle(-11)
+        mode = ctypes.c_uint32()
+        if kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+            kernel32.SetConsoleMode(handle, mode.value | 0x0004)
+        kernel32.SetConsoleTitleW("PATHFINDER - WinDivert GeoIP Relay v2.0")
+    except Exception:
+        pass
+
+PRIVATE_OR_SPECIAL_NETS = (
+    ipaddress.IPv4Network("127.0.0.0/8"),
+    ipaddress.IPv4Network("10.0.0.0/8"),
+    ipaddress.IPv4Network("172.16.0.0/12"),
+    ipaddress.IPv4Network("192.168.0.0/16"),
+    ipaddress.IPv4Network("169.254.0.0/16"),
+    ipaddress.IPv4Network("100.64.0.0/10"),
+    ipaddress.IPv4Network("224.0.0.0/4"),
+    ipaddress.IPv4Network("240.0.0.0/4"),
+)
+
+
+def is_windows_admin() -> bool:
+    if os.name != "nt":
+        return False
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return False
+
+
+def is_private_or_special_ipv4(ip_str: str) -> bool:
+    try:
+        ip_obj = ipaddress.IPv4Address(ip_str)
+    except ValueError:
+        return True
+    for net in PRIVATE_OR_SPECIAL_NETS:
+        if ip_obj in net:
+            return True
+    return False
+
+
+APP_VERSION = "2.0.0"
+
+if getattr(sys, "frozen", False):
+    SCRIPT_DIR = os.path.dirname(os.path.abspath(sys.executable))
+else:
+    SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+
+DEFAULT_MMDB_URLS = [
+    "https://github.com/P3TERX/GeoLite.mmdb/raw/download/GeoLite2-City.mmdb",
+    "https://raw.githubusercontent.com/P3TERX/GeoLite.mmdb/download/GeoLite2-City.mmdb",
+]
+
+
+def open_mmdb_reader(path: str) -> Any:
+    """Load an MMDB via Python Unicode file I/O (MODE_FD) so non-ASCII Windows paths work."""
+    with open(path, "rb") as fh:
+        buf = io.BytesIO(fh.read())
+    return geoip2.database.Reader(buf, mode=geoip2.database.MODE_FD)
+
+
+def resolve_local_path(path_str: str) -> str:
+    """Resolve relative paths against the script directory first, then CWD."""
+    if os.path.isabs(path_str):
+        return path_str
+    script_candidate = os.path.join(SCRIPT_DIR, path_str)
+    if os.path.isfile(script_candidate):
+        return script_candidate
+    cwd_candidate = os.path.abspath(path_str)
+    if os.path.isfile(cwd_candidate):
+        return cwd_candidate
+    return script_candidate
+
+
+def download_mmdb(dest_path: str, urls: List[str], timeout_sec: float = 30.0) -> bool:
+    """Download GeoLite2-City.mmdb from free mirror URLs and validate before replacing."""
+    os.makedirs(os.path.dirname(os.path.abspath(dest_path)), exist_ok=True)
+    tmp_path = f"{dest_path}.download.tmp"
+
+    for url in urls:
+        log.info("Downloading GeoLite2-City.mmdb from %s ...", url)
+        try:
+            if requests is not None:
+                with requests.get(url, stream=True, timeout=timeout_sec) as resp:
+                    resp.raise_for_status()
+                    with open(tmp_path, "wb") as fh:
+                        for chunk in resp.iter_content(chunk_size=1024 * 256):
+                            if chunk:
+                                fh.write(chunk)
+            else:
+                import urllib.request
+
+                req = urllib.request.Request(
+                    url, headers={"User-Agent": "Mozilla/5.0"}
+                )
+                with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+                    with open(tmp_path, "wb") as fh:
+                        while True:
+                            chunk = resp.read(1024 * 256)
+                            if not chunk:
+                                break
+                            fh.write(chunk)
+
+            if os.path.getsize(tmp_path) < 1024 * 1024:
+                raise ValueError("Downloaded file is unexpectedly small (< 1 MB)")
+
+            # Validate the downloaded MMDB if geoip2 is installed.
+            if geoip2 is not None:
+                with open_mmdb_reader(tmp_path) as test_reader:
+                    meta = test_reader.metadata()
+                    log.info(
+                        "Validated downloaded MMDB: type=%s nodes=%d",
+                        meta.database_type,
+                        meta.node_count,
+                    )
+
+            os.replace(tmp_path, dest_path)
+            log.info("Saved GeoLite2-City.mmdb to %s", dest_path)
+            return True
+        except Exception as exc:
+            log.warning("Download failed from %s: %s", url, exc)
+            if os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
+    return False
+
+
+@dataclass(frozen=True)
+class GeoInfo:
+    country: str
+    city: str
+    source: str
+    is_positive: bool = True
+
+    @property
+    def has_country(self) -> bool:
+        return bool(self.country and self.country.lower() != "unknown")
+
+    @property
+    def has_city(self) -> bool:
+        return bool(self.city and self.city.lower() != "unknown")
+
+    def display(self) -> str:
+        c = self.country or "Unknown"
+        ct = self.city or "Unknown"
+        return f"{c} / {ct}"
+
+
+@dataclass(frozen=True)
+class _CacheEntry:
+    info: GeoInfo
+    expires_at: Optional[float]  # monotonic seconds; None = permanent
+
+
+class GeoIPResolver:
+    """Offline MaxMind .mmdb resolver with HTTP city-enrichment fallback, rate limiting, and persistent cache."""
+
+    def __init__(self, geo_cfg: Dict[str, Any]) -> None:
+        raw_mmdb = str(geo_cfg.get("mmdb_path", "GeoLite2-City.mmdb"))
+        self.mmdb_path = resolve_local_path(raw_mmdb)
+        raw_cache = str(geo_cfg.get("cache_file", "")).strip()
+        self.cache_file = resolve_local_path(raw_cache) if raw_cache else ""
+        self.auto_download = bool(geo_cfg.get("auto_download_if_missing", False))
+        self.download_urls = list(geo_cfg.get("mmdb_download_urls", DEFAULT_MMDB_URLS))
+
+        self.http_fallback_enabled = bool(geo_cfg.get("http_fallback_enabled", True))
+        self.http_fallback_url = str(
+            geo_cfg.get(
+                "http_fallback_url",
+                "http://ip-api.com/json/{ip}?fields=status,message,country,city",
+            )
+        )
+        self.http_timeout = float(geo_cfg.get("http_timeout_sec", 3.0))
+        self.http_max_retries = max(1, int(geo_cfg.get("http_max_retries", 2)))
+        self.http_min_interval = max(0.0, float(geo_cfg.get("http_min_interval_sec", 1.4)))
+        self.negative_cache_ttl = max(30.0, float(geo_cfg.get("negative_cache_ttl_sec", 3600)))
+        self.error_cache_ttl = max(15.0, float(geo_cfg.get("error_cache_ttl_sec", 300)))
+
+        self._lock = threading.Lock()
+        self._cache: Dict[str, _CacheEntry] = {}
+        self._pending: Dict[str, Optional[GeoInfo]] = {}
+        self._cache_dirty: bool = False
+        self._http_rate_lock = threading.Lock()
+        self._last_http_ts: float = 0.0
+        self._rate_limited_until: float = 0.0
+
+        self._reader: Any = None
+        self.mmdb_loaded: bool = False
+        self.mmdb_type: str = ""
+        self.mmdb_node_count: int = 0
+        self.mmdb_build_date: str = ""
+        self.mmdb_size_mb: float = 0.0
+
+        self.mmdb_hits: int = 0
+        self.mmdb_partial_city_misses: int = 0
+        self.mmdb_misses: int = 0
+        self.http_hits: int = 0
+        self.http_city_enriched: int = 0
+        self.http_rate_limited: int = 0
+
+        self._executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="geoip")
+        self.self_bypass_ips: Set[str] = set()
+
+        self._resolve_fallback_host_ips()
+        self._load_disk_cache()
+        self._load_mmdb()
+
+    def _load_disk_cache(self) -> None:
+        if not self.cache_file or not os.path.isfile(self.cache_file):
+            return
+        try:
+            with open(self.cache_file, "r", encoding="utf-8") as fh:
+                raw = json.load(fh)
+            if not isinstance(raw, dict):
+                return
+            now_wall = time.time()
+            now_mono = time.monotonic()
+            loaded = 0
+            with self._lock:
+                for ip_str, item in raw.items():
+                    if not isinstance(item, dict):
+                        continue
+                    exp_wall = item.get("expires_epoch")
+                    if exp_wall is not None:
+                        rem = float(exp_wall) - now_wall
+                        if rem <= 0.0:
+                            continue
+                        exp_mono: Optional[float] = now_mono + rem
+                    else:
+                        exp_mono = None
+                    info = GeoInfo(
+                        country=str(item.get("country") or "Unknown"),
+                        city=str(item.get("city") or "Unknown"),
+                        source=str(item.get("source") or "cache"),
+                        is_positive=bool(item.get("is_positive", True)),
+                    )
+                    self._cache[ip_str] = _CacheEntry(info=info, expires_at=exp_mono)
+                    loaded += 1
+            if loaded:
+                log.debug("Loaded %d cached GeoIP entries from %s", loaded, self.cache_file)
+        except Exception as exc:
+            log.warning("Could not load GeoIP cache file %s: %s", self.cache_file, exc)
+
+    def save_disk_cache(self) -> None:
+        if not self.cache_file:
+            return
+        now_wall = time.time()
+        now_mono = time.monotonic()
+        snapshot: Dict[str, Any] = {}
+        with self._lock:
+            if not self._cache_dirty:
+                return
+            for ip_str, entry in self._cache.items():
+                # Persist HTTP-enriched and negative entries (local MMDB hits are already instant).
+                if entry.info.source == "mmdb":
+                    continue
+                if entry.expires_at is not None:
+                    rem = entry.expires_at - now_mono
+                    if rem <= 0.0:
+                        continue
+                    exp_wall: Optional[float] = now_wall + rem
+                else:
+                    exp_wall = None
+                snapshot[ip_str] = {
+                    "country": entry.info.country,
+                    "city": entry.info.city,
+                    "source": entry.info.source,
+                    "is_positive": entry.info.is_positive,
+                    "expires_epoch": exp_wall,
+                }
+            self._cache_dirty = False
+
+        tmp_path = f"{self.cache_file}.tmp"
+        try:
+            with open(tmp_path, "w", encoding="utf-8") as fh:
+                json.dump(snapshot, fh, indent=2)
+                fh.write("\n")
+            os.replace(tmp_path, self.cache_file)
+        except OSError as exc:
+            log.warning("Could not save GeoIP cache file %s: %s", self.cache_file, exc)
+
+    def _resolve_fallback_host_ips(self) -> None:
+        if not self.http_fallback_enabled:
+            return
+        parsed = urlparse(self.http_fallback_url)
+        host = parsed.hostname
+        if not host:
+            return
+        try:
+            infos = socket.getaddrinfo(host, None, socket.AF_INET)
+            for info in infos:
+                self.self_bypass_ips.add(info[4][0])
+        except OSError:
+            pass
+
+    def _load_mmdb(self) -> None:
+        initial_cache = self.cache_size()
+        if geoip2 is None:
+            log.warning(
+                "GeoIP FALLBACK: geoip2 package not installed; using HTTP fallback API | cache_entries=%d",
+                initial_cache,
+            )
+            return
+
+        if not os.path.isfile(self.mmdb_path) and self.auto_download:
+            log.info(
+                "GeoLite2-City.mmdb missing at %s; attempting auto-download...",
+                self.mmdb_path,
+            )
+            download_mmdb(self.mmdb_path, self.download_urls)
+
+        if not os.path.isfile(self.mmdb_path):
+            log.warning(
+                "GeoIP FALLBACK: GeoLite2-City.mmdb not found at %s (using HTTP fallback API) | cache_entries=%d",
+                self.mmdb_path,
+                initial_cache,
+            )
+            return
+
+        try:
+            reader = open_mmdb_reader(self.mmdb_path)
+            meta = reader.metadata()
+            self._reader = reader
+            self.mmdb_loaded = True
+            self.mmdb_type = str(getattr(meta, "database_type", "GeoLite2-City"))
+            self.mmdb_node_count = int(getattr(meta, "node_count", 0))
+            build_epoch = int(getattr(meta, "build_epoch", 0))
+            if build_epoch > 0:
+                self.mmdb_build_date = datetime.fromtimestamp(
+                    build_epoch, tz=timezone.utc
+                ).strftime("%Y-%m-%d")
+            else:
+                self.mmdb_build_date = "unknown"
+            self.mmdb_size_mb = round(os.path.getsize(self.mmdb_path) / (1024 * 1024), 2)
+            log.debug(
+                "GeoIP READY: Loaded %s (type=%s, nodes/subnets=%d, built=%s, size=%.2f MB) | HTTP city fallback=%s | cache_entries=%d",
+                self.mmdb_path,
+                self.mmdb_type,
+                self.mmdb_node_count,
+                self.mmdb_build_date,
+                self.mmdb_size_mb,
+                "enabled" if self.http_fallback_enabled else "disabled",
+                initial_cache,
+            )
+        except Exception as exc:
+            log.warning(
+                "GeoIP FALLBACK: Failed to open %s (%s); using HTTP fallback API | cache_entries=%d",
+                self.mmdb_path,
+                exc,
+                initial_cache,
+            )
+            self._reader = None
+            self.mmdb_loaded = False
+
+    @property
+    def mode(self) -> str:
+        if self._reader is not None:
+            fb = "+http_city_fallback" if self.http_fallback_enabled else ""
+            return f"mmdb{fb} ({os.path.basename(self.mmdb_path)})"
+        if self.http_fallback_enabled:
+            return "http_fallback"
+        return "disabled"
+
+    def cache_size(self) -> int:
+        with self._lock:
+            return len(self._cache)
+
+    def stats(self) -> Dict[str, Any]:
+        with self._lock:
+            pos = sum(1 for e in self._cache.values() if e.info.is_positive)
+            neg = len(self._cache) - pos
+        return {
+            "geoip_mode": self.mode,
+            "mmdb_loaded": self.mmdb_loaded,
+            "mmdb_node_count": self.mmdb_node_count,
+            "mmdb_build_date": self.mmdb_build_date,
+            "cached_ips": pos + neg,
+            "cache_positive": pos,
+            "cache_negative": neg,
+            "mmdb_hits": self.mmdb_hits,
+            "mmdb_partial_city_misses": self.mmdb_partial_city_misses,
+            "mmdb_misses": self.mmdb_misses,
+            "http_hits": self.http_hits,
+            "http_city_enriched": self.http_city_enriched,
+            "http_rate_limited": self.http_rate_limited,
+        }
+
+    def _put_cache(self, ip_str: str, info: GeoInfo, ttl_sec: Optional[float]) -> None:
+        expires = (time.monotonic() + ttl_sec) if ttl_sec is not None else None
+        with self._lock:
+            self._cache[ip_str] = _CacheEntry(info=info, expires_at=expires)
+            if info.source != "mmdb":
+                self._cache_dirty = True
+
+    def lookup(
+        self,
+        ip_str: str,
+        on_async_resolved: Optional[Callable[[str, GeoInfo], None]] = None,
+    ) -> Optional[GeoInfo]:
+        now = time.monotonic()
+        with self._lock:
+            entry = self._cache.get(ip_str)
+            if entry is not None:
+                if entry.expires_at is None or entry.expires_at > now:
+                    return entry.info
+                del self._cache[ip_str]
+            if ip_str in self._pending:
+                return self._pending[ip_str]
+
+        # 1. Fast offline lookup when local .mmdb is loaded.
+        partial_info: Optional[GeoInfo] = None
+        if self._reader is not None:
+            mmdb_country, mmdb_city = self._lookup_mmdb(ip_str)
+            if mmdb_country and mmdb_city:
+                # Both country and city resolved cleanly offline -> never call HTTP API.
+                self.mmdb_hits += 1
+                info = GeoInfo(
+                    country=mmdb_country,
+                    city=mmdb_city,
+                    source="mmdb",
+                    is_positive=True,
+                )
+                self._put_cache(ip_str, info, ttl_sec=None)
+                return info
+
+            if mmdb_country:
+                self.mmdb_partial_city_misses += 1
+                partial_info = GeoInfo(
+                    country=mmdb_country,
+                    city="Unknown",
+                    source="mmdb_partial",
+                    is_positive=False,
+                )
+            else:
+                self.mmdb_misses += 1
+
+        # 2. Fallback to non-blocking background HTTP lookup when .mmdb is missing or city is unknown.
+        if self.http_fallback_enabled:
+            with self._lock:
+                if ip_str in self._pending:
+                    return self._pending[ip_str]
+                self._pending[ip_str] = partial_info
+            self._executor.submit(
+                self._lookup_http_worker, ip_str, partial_info, on_async_resolved
+            )
+            return partial_info
+
+        # 3. Cache partial or negative miss when HTTP fallback is disabled.
+        miss_info = partial_info or GeoInfo(
+            country="Unknown", city="Unknown", source="mmdb_miss", is_positive=False
+        )
+        self._put_cache(ip_str, miss_info, ttl_sec=self.negative_cache_ttl)
+        return miss_info
+
+    def _lookup_mmdb(self, ip_str: str) -> Tuple[str, str]:
+        try:
+            resp = self._reader.city(ip_str)
+            country = str(resp.country.name or "").strip()
+            city = str(resp.city.name or "").strip()
+            return country, city
+        except Exception:
+            return "", ""
+
+    @staticmethod
+    def _parse_http_geo_json(data: Dict[str, Any]) -> Tuple[str, str, bool]:
+        """Support ip-api.com (country/city/status) and freeipapi.com (countryName/cityName)."""
+        if "status" in data and str(data.get("status", "")).lower() != "success":
+            return "", "", False
+        country = str(data.get("country") or data.get("countryName") or "").strip()
+        city = str(data.get("city") or data.get("cityName") or "").strip()
+        if country.lower() in ("-", "unknown", "none"):
+            country = ""
+        if city.lower() in ("-", "unknown", "none"):
+            city = ""
+        return country, city, True
+
+    def _wait_rate_limit_slot(self) -> bool:
+        """Respect minimum interval and 429 cooldown. Returns False if currently rate-limited."""
+        with self._http_rate_lock:
+            now = time.monotonic()
+            if now < self._rate_limited_until:
+                return False
+            wait_sec = (self._last_http_ts + self.http_min_interval) - now
+            if wait_sec > 0.0:
+                time.sleep(wait_sec)
+            self._last_http_ts = time.monotonic()
+            return True
+
+    def _lookup_http_worker(
+        self,
+        ip_str: str,
+        partial_info: Optional[GeoInfo],
+        on_async_resolved: Optional[Callable[[str, GeoInfo], None]],
+    ) -> None:
+        base_country = (
+            partial_info.country
+            if (partial_info is not None and partial_info.has_country)
+            else "Unknown"
+        )
+        info = GeoInfo(
+            country=base_country,
+            city="Unknown",
+            source="mmdb+http_error" if base_country != "Unknown" else "http_error",
+            is_positive=False,
+        )
+        ttl: Optional[float] = self.error_cache_ttl
+        url = self.http_fallback_url.format(ip=ip_str)
+
+        try:
+            for attempt in range(self.http_max_retries):
+                if not self._wait_rate_limit_slot():
+                    self.http_rate_limited += 1
+                    info = GeoInfo(
+                        country=base_country,
+                        city="Unknown",
+                        source="http_rate_limited",
+                        is_positive=False,
+                    )
+                    ttl = self.error_cache_ttl
+                    break
+
+                status_code = 0
+                headers: Dict[str, str] = {}
+                data: Dict[str, Any] = {}
+
+                try:
+                    if requests is not None:
+                        resp = requests.get(url, timeout=self.http_timeout)
+                        status_code = resp.status_code
+                        headers = {k.lower(): v for k, v in resp.headers.items()}
+                        if status_code == 200:
+                            data = resp.json()
+                    else:
+                        import urllib.error
+                        import urllib.request
+
+                        try:
+                            with urllib.request.urlopen(url, timeout=self.http_timeout) as resp:
+                                status_code = resp.status
+                                headers = {k.lower(): v for k, v in resp.headers.items()}
+                                if status_code == 200:
+                                    data = json.loads(resp.read().decode("utf-8"))
+                        except urllib.error.HTTPError as he:
+                            status_code = he.code
+                            headers = {k.lower(): v for k, v in he.headers.items()}
+                except Exception:
+                    if attempt + 1 < self.http_max_retries:
+                        time.sleep(0.5 * (attempt + 1))
+                        continue
+                    break
+
+                if status_code == 429:
+                    self.http_rate_limited += 1
+                    retry_after = float(
+                        headers.get("retry-after") or headers.get("x-ttl") or 60.0
+                    )
+                    with self._http_rate_lock:
+                        self._rate_limited_until = time.monotonic() + max(5.0, retry_after)
+                    log.warning(
+                        "HTTP GeoIP rate-limited (429); backing off %.0fs and caching fallback result.",
+                        retry_after,
+                    )
+                    info = GeoInfo(
+                        country=base_country,
+                        city="Unknown",
+                        source="http_rate_limited",
+                        is_positive=False,
+                    )
+                    ttl = max(self.error_cache_ttl, retry_after)
+                    break
+
+                if status_code == 200:
+                    api_country, api_city, ok = self._parse_http_geo_json(data)
+                    if ok and (api_country or api_city):
+                        final_country = api_country or base_country
+                        final_city = api_city or "Unknown"
+                        self.http_hits += 1
+                        if api_city:
+                            self.http_city_enriched += 1
+                        source = (
+                            "mmdb+http"
+                            if (partial_info is not None and partial_info.has_country)
+                            else "http"
+                        )
+                        has_both = (final_country != "Unknown") and (final_city != "Unknown")
+                        info = GeoInfo(
+                            country=final_country,
+                            city=final_city,
+                            source=source,
+                            is_positive=has_both,
+                        )
+                        ttl = None if has_both else self.negative_cache_ttl
+                    else:
+                        info = GeoInfo(
+                            country=base_country,
+                            city="Unknown",
+                            source="http_unknown",
+                            is_positive=False,
+                        )
+                        ttl = self.negative_cache_ttl
+                    break
+
+                if status_code >= 500 and attempt + 1 < self.http_max_retries:
+                    time.sleep(0.5 * (attempt + 1))
+                    continue
+                break
+        finally:
+            self._put_cache(ip_str, info, ttl_sec=ttl)
+            with self._lock:
+                self._pending.pop(ip_str, None)
+            if self.http_hits > 0 and self.http_hits % 5 == 0:
+                self.save_disk_cache()
+            if on_async_resolved is not None:
+                try:
+                    on_async_resolved(ip_str, info)
+                except Exception:
+                    pass
+
+    def close(self) -> None:
+        self._executor.shutdown(wait=False, cancel_futures=True)
+        self.save_disk_cache()
+        if self._reader is not None:
+            try:
+                self._reader.close()
+            except Exception:
+                pass
+            self._reader = None
+
+
+class _MIB_TCPROW_OWNER_PID(ctypes.Structure):
+    _fields_ = [
+        ("dwState", ctypes.c_uint32),
+        ("dwLocalAddr", ctypes.c_uint32),
+        ("dwLocalPort", ctypes.c_uint32),
+        ("dwRemoteAddr", ctypes.c_uint32),
+        ("dwRemotePort", ctypes.c_uint32),
+        ("dwOwningPid", ctypes.c_uint32),
+    ]
+
+
+class _MIB_UDPROW_OWNER_PID(ctypes.Structure):
+    _fields_ = [
+        ("dwLocalAddr", ctypes.c_uint32),
+        ("dwLocalPort", ctypes.c_uint32),
+        ("dwOwningPid", ctypes.c_uint32),
+    ]
+
+
+class _PROCESSENTRY32W(ctypes.Structure):
+    _fields_ = [
+        ("dwSize", ctypes.c_uint32),
+        ("cntUsage", ctypes.c_uint32),
+        ("th32ProcessID", ctypes.c_uint32),
+        ("th32DefaultHeapID", ctypes.c_void_p),
+        ("th32ModuleID", ctypes.c_uint32),
+        ("cntThreads", ctypes.c_uint32),
+        ("th32ParentProcessID", ctypes.c_uint32),
+        ("pcPriClassBase", ctypes.c_long),
+        ("dwFlags", ctypes.c_uint32),
+        ("szExeFile", ctypes.c_wchar * 260),
+    ]
+
+
+class ProcessSocketMapper:
+    """
+    Background Windows socket-to-PID-to-process-name mapper.
+    Uses GetExtendedTcpTable / GetExtendedUdpTable + CreateToolhelp32Snapshot
+    (with optional psutil fallback). Never opens/reads process memory or hooks
+    any target process, and never blocks the WinDivert packet loop.
+    """
+
+    AF_INET = 2
+    TCP_TABLE_OWNER_PID_ALL = 5
+    UDP_TABLE_OWNER_PID = 1
+    TH32CS_SNAPPROCESS = 0x00000002
+    ERROR_INSUFFICIENT_BUFFER = 122
+
+    def __init__(
+        self, refresh_interval_ms: int = 250, cache_ttl_sec: float = 5.0
+    ) -> None:
+        self.refresh_interval_sec = max(0.05, refresh_interval_ms / 1000.0)
+        self.cache_ttl_sec = max(1.0, float(cache_ttl_sec))
+
+        self._lock = threading.Lock()
+        self._tcp_ports: Dict[int, Tuple[int, str, float]] = {}
+        self._udp_ports: Dict[int, Tuple[int, str, float]] = {}
+        self._pid_names: Dict[int, str] = {}
+
+        self._stop_event = threading.Event()
+        self._wake_event = threading.Event()
+        self._backend = "win32" if os.name == "nt" else ("psutil" if psutil else "none")
+        self._last_refresh_count = 0
+
+        self._iphlpapi: Any = None
+        self._kernel32: Any = None
+        if os.name == "nt":
+            self._init_win32()
+
+        self._thread = threading.Thread(
+            target=self._refresh_loop, name="process-socket-mapper", daemon=True
+        )
+        self._thread.start()
+
+    def _init_win32(self) -> None:
+        try:
+            self._iphlpapi = ctypes.WinDLL("iphlpapi.dll")
+            self._iphlpapi.GetExtendedTcpTable.argtypes = [
+                ctypes.c_void_p,
+                ctypes.POINTER(ctypes.c_uint32),
+                ctypes.c_int,
+                ctypes.c_uint32,
+                ctypes.c_int,
+                ctypes.c_uint32,
+            ]
+            self._iphlpapi.GetExtendedTcpTable.restype = ctypes.c_uint32
+
+            self._iphlpapi.GetExtendedUdpTable.argtypes = [
+                ctypes.c_void_p,
+                ctypes.POINTER(ctypes.c_uint32),
+                ctypes.c_int,
+                ctypes.c_uint32,
+                ctypes.c_int,
+                ctypes.c_uint32,
+            ]
+            self._iphlpapi.GetExtendedUdpTable.restype = ctypes.c_uint32
+
+            self._kernel32 = ctypes.WinDLL("kernel32.dll")
+            self._kernel32.CreateToolhelp32Snapshot.argtypes = [
+                ctypes.c_uint32,
+                ctypes.c_uint32,
+            ]
+            self._kernel32.CreateToolhelp32Snapshot.restype = ctypes.c_void_p
+            self._kernel32.Process32FirstW.argtypes = [
+                ctypes.c_void_p,
+                ctypes.POINTER(_PROCESSENTRY32W),
+            ]
+            self._kernel32.Process32FirstW.restype = ctypes.c_int
+            self._kernel32.Process32NextW.argtypes = [
+                ctypes.c_void_p,
+                ctypes.POINTER(_PROCESSENTRY32W),
+            ]
+            self._kernel32.Process32NextW.restype = ctypes.c_int
+            self._kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+            self._kernel32.CloseHandle.restype = ctypes.c_int
+        except Exception as exc:
+            log.warning("Win32 socket table init failed (%s); falling back to psutil.", exc)
+            self._iphlpapi = None
+            self._kernel32 = None
+            self._backend = "psutil" if psutil is not None else "none"
+
+    def _snapshot_pid_names_win32(self) -> Dict[int, str]:
+        names: Dict[int, str] = {}
+        if self._kernel32 is None:
+            return names
+        invalid_handle = ctypes.c_void_p(-1).value
+        snap = self._kernel32.CreateToolhelp32Snapshot(self.TH32CS_SNAPPROCESS, 0)
+        if not snap or snap == invalid_handle:
+            return names
+        try:
+            entry = _PROCESSENTRY32W()
+            entry.dwSize = ctypes.sizeof(_PROCESSENTRY32W)
+            ok = self._kernel32.Process32FirstW(snap, ctypes.byref(entry))
+            while ok:
+                exe = str(entry.szExeFile).strip().lower()
+                if exe:
+                    names[int(entry.th32ProcessID)] = exe
+                ok = self._kernel32.Process32NextW(snap, ctypes.byref(entry))
+        finally:
+            self._kernel32.CloseHandle(snap)
+        return names
+
+    def _get_table_win32(self, is_tcp: bool) -> List[Tuple[int, int]]:
+        if self._iphlpapi is None:
+            return []
+        fn = (
+            self._iphlpapi.GetExtendedTcpTable
+            if is_tcp
+            else self._iphlpapi.GetExtendedUdpTable
+        )
+        table_class = (
+            self.TCP_TABLE_OWNER_PID_ALL if is_tcp else self.UDP_TABLE_OWNER_PID
+        )
+        row_cls = _MIB_TCPROW_OWNER_PID if is_tcp else _MIB_UDPROW_OWNER_PID
+        row_size = ctypes.sizeof(row_cls)
+
+        buf_size = ctypes.c_uint32(0)
+        ret = fn(None, ctypes.byref(buf_size), 0, self.AF_INET, table_class, 0)
+        if ret != self.ERROR_INSUFFICIENT_BUFFER or buf_size.value == 0:
+            return []
+
+        buf = ctypes.create_string_buffer(buf_size.value)
+        ret = fn(buf, ctypes.byref(buf_size), 0, self.AF_INET, table_class, 0)
+        if ret != 0:
+            return []
+
+        count = ctypes.c_uint32.from_buffer(buf, 0).value
+        results: List[Tuple[int, int]] = []
+        offset = 4
+        max_offset = len(buf)
+        for _ in range(count):
+            if offset + row_size > max_offset:
+                break
+            row = row_cls.from_buffer(buf, offset)
+            local_port = socket.ntohs(row.dwLocalPort & 0xFFFF)
+            pid = int(row.dwOwningPid)
+            if local_port > 0 and pid > 0:
+                results.append((local_port, pid))
+            offset += row_size
+        return results
+
+    def _refresh_once(self) -> None:
+        now = time.monotonic()
+        tcp_rows: List[Tuple[int, int]] = []
+        udp_rows: List[Tuple[int, int]] = []
+        pid_names: Dict[int, str] = {}
+
+        if self._iphlpapi is not None and self._kernel32 is not None:
+            pid_names = self._snapshot_pid_names_win32()
+            tcp_rows = self._get_table_win32(is_tcp=True)
+            udp_rows = self._get_table_win32(is_tcp=False)
+        elif psutil is not None:
+            try:
+                for p in psutil.process_iter(["pid", "name"]):
+                    if p.info.get("name"):
+                        pid_names[int(p.info["pid"])] = str(p.info["name"]).lower()
+                for conn in psutil.net_connections(kind="inet4"):
+                    if conn.laddr and conn.pid:
+                        if conn.type == socket.SOCK_STREAM:
+                            tcp_rows.append((int(conn.laddr.port), int(conn.pid)))
+                        elif conn.type == socket.SOCK_DGRAM:
+                            udp_rows.append((int(conn.laddr.port), int(conn.pid)))
+            except Exception:
+                pass
+
+        cutoff = now - self.cache_ttl_sec
+        with self._lock:
+            self._pid_names = pid_names
+            for port, pid in tcp_rows:
+                name = pid_names.get(pid, "")
+                if name:
+                    self._tcp_ports[port] = (pid, name, now)
+            for port, pid in udp_rows:
+                name = pid_names.get(pid, "")
+                if name:
+                    self._udp_ports[port] = (pid, name, now)
+
+            # Expire stale socket cache entries
+            self._tcp_ports = {
+                p: v for p, v in self._tcp_ports.items() if v[2] >= cutoff
+            }
+            self._udp_ports = {
+                p: v for p, v in self._udp_ports.items() if v[2] >= cutoff
+            }
+            self._last_refresh_count = len(self._tcp_ports) + len(self._udp_ports)
+
+    def _refresh_loop(self) -> None:
+        while not self._stop_event.is_set():
+            try:
+                self._refresh_once()
+            except Exception:
+                pass
+            self._wake_event.wait(timeout=self.refresh_interval_sec)
+            self._wake_event.clear()
+
+    def lookup(self, proto: str, local_port: int) -> Tuple[Optional[int], str]:
+        """O(1) non-blocking cache lookup. Triggers background refresh on miss."""
+        if local_port <= 0:
+            return None, ""
+        with self._lock:
+            table = self._tcp_ports if proto == "TCP" else self._udp_ports
+            entry = table.get(local_port)
+        if entry is not None:
+            return entry[0], entry[1]
+        # Signal background thread to refresh immediately without blocking this packet.
+        self._wake_event.set()
+        return None, ""
+
+    def stats(self) -> Dict[str, Any]:
+        with self._lock:
+            return {
+                "socket_mapper_backend": self._backend,
+                "cached_tcp_sockets": len(self._tcp_ports),
+                "cached_udp_sockets": len(self._udp_ports),
+            }
+
+    def stop(self) -> None:
+        self._stop_event.set()
+        self._wake_event.set()
+        self._thread.join(timeout=1.5)
+
+
+class ProcessFilter:
+    """Thread-safe configurable target executable filter."""
+
+    def __init__(self, config: Dict[str, Any], save_fn: Callable[[], None]) -> None:
+        self._config = config
+        self._save_fn = save_fn
+        self._lock = threading.RLock()
+        self.enabled: bool = True
+        self.target_processes: Set[str] = set()
+        self.unmatched_action: str = "bypass"
+        self.match_icmp: bool = False
+        self._load_from_config()
+
+    def _load_from_config(self) -> None:
+        with self._lock:
+            pcfg = self._config.get("process_filter", {})
+            self.enabled = bool(pcfg.get("enabled", True))
+            self.target_processes = {
+                str(p).strip().lower()
+                for p in pcfg.get("target_processes", [])
+                if str(p).strip()
+            }
+            unmatched = str(pcfg.get("unmatched_action", "bypass")).strip().lower()
+            if unmatched not in ("bypass", "apply_rules"):
+                unmatched = "bypass"
+            self.unmatched_action = unmatched
+            self.match_icmp = bool(pcfg.get("match_icmp", False))
+
+    def should_apply_delay_rules(self, proto: str, process_name: str) -> Tuple[bool, str]:
+        """Return (should_evaluate_geoip_rules, reason_tag)."""
+        with self._lock:
+            if not self.enabled:
+                return True, "filter_off"
+            if proto == "ICMP":
+                if self.match_icmp:
+                    return True, "icmp_matched"
+                return (self.unmatched_action == "apply_rules"), "icmp_unmatched"
+            pname = process_name.strip().lower()
+            if pname and pname in self.target_processes:
+                return True, f"proc:{pname}"
+            return (self.unmatched_action == "apply_rules"), (
+                f"unmatched:{pname or 'unknown'}"
+            )
+
+    def replace_from_dict(self, pcfg: Dict[str, Any], save: bool = False) -> Dict[str, Any]:
+        with self._lock:
+            self._config["process_filter"] = copy.deepcopy(pcfg)
+            self._load_from_config()
+            if save:
+                self._save_fn()
+            return self.snapshot()
+
+    def update(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        with self._lock:
+            pcfg = self._config.setdefault(
+                "process_filter",
+                {
+                    "enabled": True,
+                    "target_processes": [],
+                    "unmatched_action": "bypass",
+                    "match_icmp": False,
+                    "refresh_interval_ms": 250,
+                    "cache_ttl_sec": 5.0,
+                },
+            )
+            if "enabled" in payload:
+                pcfg["enabled"] = bool(payload["enabled"])
+            if "unmatched_action" in payload:
+                ua = str(payload["unmatched_action"]).strip().lower()
+                if ua not in ("bypass", "apply_rules"):
+                    raise ValueError("unmatched_action must be 'bypass' or 'apply_rules'")
+                pcfg["unmatched_action"] = ua
+            if "match_icmp" in payload:
+                pcfg["match_icmp"] = bool(payload["match_icmp"])
+            if "target_processes" in payload:
+                vals = payload["target_processes"]
+                if not isinstance(vals, list):
+                    raise ValueError("target_processes must be a list of strings")
+                clean = [str(v).strip().lower() for v in vals if str(v).strip()]
+                mode = str(payload.get("mode", "replace")).strip().lower()
+                current = [str(v).strip().lower() for v in pcfg.get("target_processes", [])]
+                if mode == "replace":
+                    pcfg["target_processes"] = clean
+                elif mode == "add":
+                    seen = set(current)
+                    pcfg["target_processes"] = current + [c for c in clean if c not in seen]
+                elif mode == "remove":
+                    rem = set(clean)
+                    pcfg["target_processes"] = [c for c in current if c not in rem]
+                else:
+                    raise ValueError("mode must be 'replace', 'add', or 'remove'")
+
+            self._load_from_config()
+            if payload.get("save"):
+                self._save_fn()
+            return self.snapshot()
+
+    def snapshot(self) -> Dict[str, Any]:
+        with self._lock:
+            return {
+                "enabled": self.enabled,
+                "target_processes": sorted(self.target_processes),
+                "unmatched_action": self.unmatched_action,
+                "match_icmp": self.match_icmp,
+            }
+
+
+class VisualPingDisplay:
+    """
+    Display-only ping formatter/adjuster for logs, status output, and telemetry.
+    Completely decoupled from PolicyEngine and PacketDelayQueue; never alters
+    real packet delay or WinDivert release timers.
+    """
+
+    def __init__(self, config: Dict[str, Any], save_fn: Callable[[], None]) -> None:
+        self._config = config
+        self._save_fn = save_fn
+        self._lock = threading.RLock()
+        self.enabled: bool = False
+        self.visual_ping_offset_ms: int = 0
+        self.display_ping_override_ms: Optional[int] = None
+        self.min_display_ping_ms: int = 1
+        self._load_from_config()
+
+    def _load_from_config(self) -> None:
+        with self._lock:
+            vcfg = self._config.get("visual_ping", {})
+            self.enabled = bool(vcfg.get("enabled", False))
+            self.visual_ping_offset_ms = int(vcfg.get("visual_ping_offset_ms", 0))
+            override = vcfg.get("display_ping_override_ms")
+            self.display_ping_override_ms = (
+                None if override is None else max(0, int(override))
+            )
+            self.min_display_ping_ms = max(0, int(vcfg.get("min_display_ping_ms", 1)))
+
+    def replace_from_dict(self, vcfg: Dict[str, Any], save: bool = False) -> Dict[str, Any]:
+        with self._lock:
+            self._config["visual_ping"] = copy.deepcopy(vcfg)
+            self._load_from_config()
+            if save:
+                self._save_fn()
+            return self.snapshot()
+
+    def update(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        with self._lock:
+            vcfg = self._config.setdefault(
+                "visual_ping",
+                {
+                    "enabled": False,
+                    "visual_ping_offset_ms": 0,
+                    "display_ping_override_ms": None,
+                    "min_display_ping_ms": 1,
+                },
+            )
+            if "enabled" in payload:
+                vcfg["enabled"] = bool(payload["enabled"])
+            if "visual_ping_offset_ms" in payload:
+                vcfg["visual_ping_offset_ms"] = int(payload["visual_ping_offset_ms"])
+            if "display_ping_override_ms" in payload:
+                ov = payload["display_ping_override_ms"]
+                vcfg["display_ping_override_ms"] = None if ov is None else max(0, int(ov))
+            if "min_display_ping_ms" in payload:
+                vcfg["min_display_ping_ms"] = max(0, int(payload["min_display_ping_ms"]))
+
+            self._load_from_config()
+            if payload.get("save"):
+                self._save_fn()
+            return self.snapshot()
+
+    def compute_display_ping_ms(
+        self, measured_rtt_ms: Optional[float]
+    ) -> Optional[float]:
+        with self._lock:
+            if not self.enabled:
+                return round(measured_rtt_ms, 1) if measured_rtt_ms is not None else None
+            if self.display_ping_override_ms is not None:
+                return float(max(self.min_display_ping_ms, self.display_ping_override_ms))
+            if measured_rtt_ms is None:
+                return None
+            adjusted = measured_rtt_ms + self.visual_ping_offset_ms
+            return round(float(max(self.min_display_ping_ms, adjusted)), 1)
+
+    def format_ping_metrics(self, measured_rtt_ms: Optional[float]) -> str:
+        measured_str = (
+            f"{measured_rtt_ms:.1f}ms" if measured_rtt_ms is not None else "pending"
+        )
+        display_ms = self.compute_display_ping_ms(measured_rtt_ms)
+        with self._lock:
+            is_enabled = self.enabled
+            is_override = self.display_ping_override_ms is not None
+        if not is_enabled:
+            return f"measured={measured_str}"
+        display_str = f"{display_ms:.1f}ms" if display_ms is not None else "pending"
+        tag = "override" if is_override else "visual"
+        return f"measured={measured_str}, display={display_str} ({tag})"
+
+    def snapshot(self) -> Dict[str, Any]:
+        with self._lock:
+            return {
+                "enabled": self.enabled,
+                "visual_ping_offset_ms": self.visual_ping_offset_ms,
+                "display_ping_override_ms": self.display_ping_override_ms,
+                "min_display_ping_ms": self.min_display_ping_ms,
+            }
+
+
+class PolicyEngine:
+    """Thread-safe GeoIP + IP/CIDR policy state supporting live control updates."""
+
+    def __init__(self, config: Dict[str, Any], config_path: str) -> None:
+        self.config_path = config_path
+        self.config: Dict[str, Any] = copy.deepcopy(config)
+        self._lock = threading.RLock()
+
+        self.global_enabled: bool = True
+        self.extra_delay_ms: int = 1000
+        self.delay_direction: str = "split"
+
+        self.bypass_cities: Set[str] = set()
+        self.bypass_networks: List[ipaddress.IPv4Network] = []
+        self.delayed_countries: Set[str] = set()
+        self.delayed_cities: Set[str] = set()
+        self.delayed_networks: List[ipaddress.IPv4Network] = []
+
+        self._flush_callback: Optional[Callable[[], None]] = None
+        self._rebuild()
+
+    def set_flush_callback(self, cb: Callable[[], None]) -> None:
+        self._flush_callback = cb
+
+    def _trigger_flush(self) -> None:
+        if self._flush_callback is not None:
+            self._flush_callback()
+
+    @staticmethod
+    def _parse_ipv4_nets(entries: List[str]) -> List[ipaddress.IPv4Network]:
+        nets: List[ipaddress.IPv4Network] = []
+        for raw in entries:
+            item = str(raw).strip()
+            if not item or item.startswith("#"):
+                continue
+            try:
+                net = ipaddress.ip_network(item, strict=False)
+                if isinstance(net, ipaddress.IPv4Network):
+                    nets.append(net)
+            except ValueError:
+                log.warning("Ignoring invalid IPv4/CIDR entry: %s", item)
+        return nets
+
+    def _rebuild(self) -> None:
+        with self._lock:
+            delay_cfg = self.config.get("delay", {})
+            self.global_enabled = bool(delay_cfg.get("global_enabled", True))
+            self.extra_delay_ms = max(0, int(delay_cfg.get("extra_delay_ms", 1000)))
+            direction = str(delay_cfg.get("delay_direction", "split")).lower()
+            if direction not in ("split", "outbound", "inbound"):
+                direction = "split"
+            self.delay_direction = direction
+
+            self.bypass_cities = {
+                str(c).strip().lower()
+                for c in self.config.get("bypass_cities", [])
+                if str(c).strip()
+            }
+            self.bypass_networks = self._parse_ipv4_nets(
+                self.config.get("bypass_ips", [])
+            )
+
+            delayed_cfg = self.config.get("delayed_rules", {})
+            self.delayed_countries = {
+                str(c).strip().lower()
+                for c in delayed_cfg.get("countries", [])
+                if str(c).strip()
+            }
+            self.delayed_cities = {
+                str(c).strip().lower()
+                for c in delayed_cfg.get("cities", [])
+                if str(c).strip()
+            }
+            self.delayed_networks = self._parse_ipv4_nets(
+                delayed_cfg.get("ips", [])
+            )
+
+    def evaluate(self, ip_str: str, geo: Optional[GeoInfo]) -> Tuple[int, str]:
+        """Return (total_rtt_delay_ms, action_label)."""
+        try:
+            ip_obj = ipaddress.IPv4Address(ip_str)
+        except ValueError:
+            return 0, "PASS (non-ipv4)"
+
+        with self._lock:
+            for net in self.bypass_networks:
+                if ip_obj in net:
+                    return 0, "BYPASS 0 ms (bypass_ip)"
+
+            city_l = geo.city.strip().lower() if geo else ""
+            country_l = geo.country.strip().lower() if geo else ""
+
+            if city_l and city_l in self.bypass_cities:
+                return 0, f"BYPASS 0 ms (city:{geo.city})"
+
+            if not self.global_enabled or self.extra_delay_ms <= 0:
+                return 0, "PASS 0 ms (global_off)"
+
+            for net in self.delayed_networks:
+                if ip_obj in net:
+                    return self.extra_delay_ms, f"DELAY +{self.extra_delay_ms} ms (ip)"
+
+            if city_l and city_l in self.delayed_cities:
+                return (
+                    self.extra_delay_ms,
+                    f"DELAY +{self.extra_delay_ms} ms (city:{geo.city})",
+                )
+
+            if country_l and country_l in self.delayed_countries:
+                return (
+                    self.extra_delay_ms,
+                    f"DELAY +{self.extra_delay_ms} ms (country:{geo.country})",
+                )
+
+            return 0, "PASS 0 ms"
+
+    def packet_delay_sec(self, total_delay_ms: int, is_outbound: bool) -> float:
+        if total_delay_ms <= 0:
+            return 0.0
+        with self._lock:
+            direction = self.delay_direction
+        total_sec = total_delay_ms / 1000.0
+        if direction == "outbound":
+            return total_sec if is_outbound else 0.0
+        if direction == "inbound":
+            return 0.0 if is_outbound else total_sec
+        return total_sec / 2.0
+
+    def panic_reset(self) -> Dict[str, Any]:
+        with self._lock:
+            self.config.setdefault("delay", {})["global_enabled"] = False
+            self.config["delay"]["extra_delay_ms"] = 0
+            self._rebuild()
+        self._trigger_flush()
+        log.warning("PANIC RESET triggered: global_enabled=False, extra_delay_ms=0, held packets flushed")
+        return self.status_snapshot()
+
+    def apply_toggle(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        should_flush = False
+        with self._lock:
+            delay_cfg = self.config.setdefault("delay", {})
+            if "global_enabled" in payload:
+                new_global = bool(payload["global_enabled"])
+                if not new_global:
+                    should_flush = True
+                delay_cfg["global_enabled"] = new_global
+
+            if "extra_delay_ms" in payload:
+                new_ms = max(0, int(payload["extra_delay_ms"]))
+                if new_ms < self.extra_delay_ms or new_ms == 0:
+                    should_flush = True
+                delay_cfg["extra_delay_ms"] = new_ms
+
+            if "delay_direction" in payload:
+                direction = str(payload["delay_direction"]).lower()
+                if direction not in ("split", "outbound", "inbound"):
+                    raise ValueError("delay_direction must be 'split', 'outbound', or 'inbound'")
+                delay_cfg["delay_direction"] = direction
+
+            self._rebuild()
+            if payload.get("save"):
+                self.save_to_disk()
+
+        if should_flush:
+            self._trigger_flush()
+        return self.status_snapshot()
+
+    def update_rules(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        target = str(payload.get("target", "")).strip().lower()
+        mode = str(payload.get("mode", "add")).strip().lower()
+        values = payload.get("values")
+        if not isinstance(values, list):
+            raise ValueError("Payload requires 'values' (list[str])")
+        clean_vals = [str(v).strip() for v in values if str(v).strip()]
+
+        with self._lock:
+            delayed_cfg = self.config.setdefault(
+                "delayed_rules", {"countries": [], "cities": [], "ips": []}
+            )
+            if target == "bypass_cities":
+                current = list(self.config.get("bypass_cities", []))
+            elif target == "bypass_ips":
+                current = list(self.config.get("bypass_ips", []))
+            elif target == "delayed_countries":
+                current = list(delayed_cfg.get("countries", []))
+            elif target == "delayed_cities":
+                current = list(delayed_cfg.get("cities", []))
+            elif target == "delayed_ips":
+                current = list(delayed_cfg.get("ips", []))
+            else:
+                raise ValueError(
+                    "target must be one of: bypass_cities, bypass_ips, "
+                    "delayed_countries, delayed_cities, delayed_ips"
+                )
+
+            if mode == "replace":
+                updated = clean_vals
+            elif mode == "add":
+                seen = {x.lower() for x in current}
+                updated = current + [v for v in clean_vals if v.lower() not in seen]
+            elif mode == "remove":
+                rem = {x.lower() for x in clean_vals}
+                updated = [v for v in current if v.lower() not in rem]
+            else:
+                raise ValueError("mode must be 'replace', 'add', or 'remove'")
+
+            if target == "bypass_cities":
+                self.config["bypass_cities"] = updated
+            elif target == "bypass_ips":
+                self.config["bypass_ips"] = updated
+            elif target == "delayed_countries":
+                delayed_cfg["countries"] = updated
+            elif target == "delayed_cities":
+                delayed_cfg["cities"] = updated
+            elif target == "delayed_ips":
+                delayed_cfg["ips"] = updated
+
+            self._rebuild()
+            if payload.get("save"):
+                self.save_to_disk()
+
+        self._trigger_flush()
+        return self.status_snapshot()
+
+    def replace_policy(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        with self._lock:
+            if "delay" in payload and isinstance(payload["delay"], dict):
+                self.config["delay"] = copy.deepcopy(payload["delay"])
+            if "bypass_cities" in payload and isinstance(payload["bypass_cities"], list):
+                self.config["bypass_cities"] = list(payload["bypass_cities"])
+            if "bypass_ips" in payload and isinstance(payload["bypass_ips"], list):
+                self.config["bypass_ips"] = list(payload["bypass_ips"])
+            if "delayed_rules" in payload and isinstance(payload["delayed_rules"], dict):
+                self.config["delayed_rules"] = copy.deepcopy(payload["delayed_rules"])
+            self._rebuild()
+            if payload.get("save"):
+                self.save_to_disk()
+
+        self._trigger_flush()
+        return self.status_snapshot()
+
+    def save_to_disk(self) -> None:
+        tmp_path = f"{self.config_path}.tmp"
+        with open(tmp_path, "w", encoding="utf-8") as fh:
+            json.dump(self.config, fh, indent=2)
+            fh.write("\n")
+        os.replace(tmp_path, self.config_path)
+        log.info("Saved updated config to %s", self.config_path)
+
+    def status_snapshot(self) -> Dict[str, Any]:
+        with self._lock:
+            delayed_cfg = self.config.get("delayed_rules", {})
+            return {
+                "global_enabled": self.global_enabled,
+                "extra_delay_ms": self.extra_delay_ms,
+                "delay_direction": self.delay_direction,
+                "bypass_cities": list(self.config.get("bypass_cities", [])),
+                "bypass_ips": list(self.config.get("bypass_ips", [])),
+                "delayed_rules": {
+                    "countries": list(delayed_cfg.get("countries", [])),
+                    "cities": list(delayed_cfg.get("cities", [])),
+                    "ips": list(delayed_cfg.get("ips", [])),
+                },
+            }
+
+
+class PacketDelayQueue:
+    """Non-blocking min-heap release queue that reinjects held WinDivert packets."""
+
+    def __init__(
+        self,
+        send_fn: Callable[[Any], None],
+        max_held_packets: int = 16384,
+    ) -> None:
+        self._send_fn = send_fn
+        self._max_held = max_held_packets
+        self._cond = threading.Condition()
+        self._heap: List[Tuple[float, int, Any]] = []
+        self._seq = 0
+        self._stop = False
+        self._thread = threading.Thread(
+            target=self._run, name="packet-delay-release", daemon=True
+        )
+        self._thread.start()
+
+    def held_count(self) -> int:
+        with self._cond:
+            return len(self._heap)
+
+    def enqueue(self, packet: Any, delay_sec: float) -> None:
+        if delay_sec <= 0.0:
+            self._send_fn(packet)
+            return
+
+        release_ts = time.monotonic() + delay_sec
+        with self._cond:
+            if self._stop or len(self._heap) >= self._max_held:
+                # Never blackhole packets if queue is full or shutting down.
+                pass
+            else:
+                self._seq += 1
+                heapq.heappush(self._heap, (release_ts, self._seq, packet))
+                self._cond.notify()
+                return
+        self._send_fn(packet)
+
+    def flush_all(self) -> int:
+        """Immediately release and reinject every held packet."""
+        drained: List[Tuple[float, int, Any]] = []
+        with self._cond:
+            while self._heap:
+                drained.append(heapq.heappop(self._heap))
+            self._cond.notify()
+
+        for _, _, pkt in drained:
+            self._send_fn(pkt)
+        return len(drained)
+
+    def stop_and_flush(self) -> None:
+        with self._cond:
+            self._stop = True
+            self._cond.notify_all()
+        self.flush_all()
+        self._thread.join(timeout=2.0)
+
+    def _run(self) -> None:
+        while True:
+            ready: List[Any] = []
+            with self._cond:
+                while not self._heap and not self._stop:
+                    self._cond.wait(timeout=0.25)
+
+                if self._stop and not self._heap:
+                    return
+
+                now = time.monotonic()
+                while self._heap and self._heap[0][0] <= now:
+                    ready.append(heapq.heappop(self._heap)[2])
+
+                if not ready and self._heap and not self._stop:
+                    wait_sec = max(0.0, self._heap[0][0] - now)
+                    self._cond.wait(timeout=min(wait_sec, 0.25))
+
+            for pkt in ready:
+                self._send_fn(pkt)
+
+
+def _packet_proto_and_port(packet: Any) -> Tuple[str, int]:
+    if packet.tcp is not None:
+        port = packet.dst_port if packet.is_outbound else packet.src_port
+        return "TCP", int(port or 0)
+    if packet.udp is not None:
+        port = packet.dst_port if packet.is_outbound else packet.src_port
+        return "UDP", int(port or 0)
+    if packet.icmp is not None:
+        return "ICMP", 0
+    return "OTHER", 0
+
+
+class WinDivertInterceptor:
+    """Transparent Windows network-layer interceptor with GeoIP logging and delay."""
+
+    def __init__(
+        self,
+        config: Dict[str, Any],
+        engine: PolicyEngine,
+        resolver: GeoIPResolver,
+        visual_ping: VisualPingDisplay,
+        process_filter: ProcessFilter,
+    ) -> None:
+        self.config = config
+        self.engine = engine
+        self.resolver = resolver
+        self.visual_ping = visual_ping
+        self.process_filter = process_filter
+
+        icfg = config.get("interceptor", {})
+        self.filter_str = str(
+            icfg.get(
+                "windivert_filter",
+                "!loopback and ip and (udp or icmp or (tcp and tcp.DstPort != 9090 and tcp.SrcPort != 9090))",
+            )
+        )
+        self.queue_len = int(icfg.get("queue_len", 8192))
+        self.queue_time_ms = int(icfg.get("queue_time_ms", 2000))
+        self.max_held_packets = int(icfg.get("max_held_packets", 16384))
+
+        pcfg = config.get("process_filter", {})
+        self.socket_mapper = ProcessSocketMapper(
+            refresh_interval_ms=int(pcfg.get("refresh_interval_ms", 250)),
+            cache_ttl_sec=float(pcfg.get("cache_ttl_sec", 5.0)),
+        )
+
+        self._send_lock = threading.Lock()
+        self._handle: Any = None
+        self._stop_event = threading.Event()
+        self._capture_thread: Optional[threading.Thread] = None
+
+        self._seen_lock = threading.Lock()
+        self._logged_state: Dict[str, Tuple[str, str, str]] = {}
+        self._outbound_probe_ts: Dict[str, float] = {}
+        self._measured_rtt_ms: Dict[str, float] = {}
+        self._peer_telemetry: Dict[str, Dict[str, Any]] = {}
+        self._packets_total = 0
+        self._packets_delayed = 0
+        self._packets_bypassed_process = 0
+
+        self.delay_queue = PacketDelayQueue(
+            send_fn=self._safe_send, max_held_packets=self.max_held_packets
+        )
+        self.engine.set_flush_callback(self.delay_queue.flush_all)
+
+    def _safe_send(self, packet: Any) -> None:
+        with self._send_lock:
+            if self._handle is not None:
+                try:
+                    self._handle.send(packet, recalculate_checksum=False)
+                except Exception:
+                    pass
+
+    def _record_rtt_sample(
+        self,
+        ip_str: str,
+        is_outbound: bool,
+        geo: Optional[GeoInfo],
+        real_delay_ms: int,
+    ) -> Optional[float]:
+        """Passive RTT estimator for telemetry/logs only (never affects real delay)."""
+        now = time.monotonic()
+        measured: Optional[float] = None
+        with self._seen_lock:
+            if is_outbound:
+                if ip_str not in self._outbound_probe_ts:
+                    self._outbound_probe_ts[ip_str] = now
+                measured = self._measured_rtt_ms.get(ip_str)
+            else:
+                sent_ts = self._outbound_probe_ts.pop(ip_str, None)
+                if sent_ts is not None:
+                    sample_ms = (now - sent_ts) * 1000.0
+                    if 0.1 <= sample_ms <= 10000.0:
+                        prev = self._measured_rtt_ms.get(ip_str)
+                        measured = (
+                            sample_ms
+                            if prev is None
+                            else (prev * 0.7 + sample_ms * 0.3)
+                        )
+                        self._measured_rtt_ms[ip_str] = measured
+                if measured is None:
+                    measured = self._measured_rtt_ms.get(ip_str)
+
+            self._peer_telemetry[ip_str] = {
+                "ip": ip_str,
+                "location": geo.display() if geo is not None else "Unknown / Unknown",
+                "real_delay_ms": real_delay_ms,
+                "measured_rtt_ms": round(measured, 1) if measured is not None else None,
+                "last_seen": now,
+            }
+        return measured
+
+    def _log_ip(
+        self,
+        ip_str: str,
+        proto: str,
+        port: int,
+        process_name: str,
+        geo: GeoInfo,
+        action: str,
+        measured_rtt_ms: Optional[float] = None,
+        enriched: bool = False,
+    ) -> None:
+        proc_label = process_name or "unknown"
+        state = (proc_label, geo.display(), action)
+        with self._seen_lock:
+            prev = self._logged_state.get(ip_str)
+            if prev == state:
+                return
+            if prev is not None and not enriched:
+                return
+            self._logged_state[ip_str] = state
+            if measured_rtt_ms is None:
+                measured_rtt_ms = self._measured_rtt_ms.get(ip_str)
+
+        ping_str = self.visual_ping.format_ping_metrics(measured_rtt_ms)
+        if enriched:
+            suffix = f" {Ansi.CYAN}(HTTP enriched){Ansi.RESET}"
+        elif geo.source == "mmdb_partial":
+            suffix = f" {Ansi.DIM}(enriching city...){Ansi.RESET}"
+        else:
+            suffix = ""
+
+        if action.startswith("DELAY"):
+            act_color = Ansi.RED
+        elif action.startswith("BYPASS"):
+            act_color = Ansi.GREEN
+        else:
+            act_color = Ansi.DIM
+
+        ts = time.strftime("%H:%M:%S")
+        print(
+            f"{Ansi.DIM}{ts}{Ansi.RESET} "
+            f"{Ansi.WHITE}{ip_str:<15}{Ansi.RESET} "
+            f"{Ansi.CYAN}{proto:<4} {port:<5}{Ansi.RESET} "
+            f"{Ansi.DIM}{proc_label:<18}{Ansi.RESET} "
+            f"{geo.display():<26} "
+            f"{act_color}{action}{Ansi.RESET}"
+            f"{suffix}",
+            flush=True,
+        )
+
+    def stats(self) -> Dict[str, Any]:
+        with self._seen_lock:
+            seen_count = len(self._logged_state)
+            recent_raw = sorted(
+                self._peer_telemetry.values(),
+                key=lambda item: item["last_seen"],
+                reverse=True,
+            )[:12]
+        telemetry_peers: List[Dict[str, Any]] = []
+        for item in recent_raw:
+            m_rtt = item["measured_rtt_ms"]
+            telemetry_peers.append(
+                {
+                    "ip": item["ip"],
+                    "location": item["location"],
+                    "real_delay_ms": item["real_delay_ms"],
+                    "measured_rtt_ms": m_rtt,
+                    "display_ping_ms": self.visual_ping.compute_display_ping_ms(m_rtt),
+                }
+            )
+        data = self.resolver.stats()
+        data.update(self.socket_mapper.stats())
+        data.update(
+            {
+                "seen_external_ips": seen_count,
+                "held_packets": self.delay_queue.held_count(),
+                "packets_total": self._packets_total,
+                "packets_delayed": self._packets_delayed,
+                "packets_bypassed_process": self._packets_bypassed_process,
+                "process_filter": self.process_filter.snapshot(),
+                "visual_ping": self.visual_ping.snapshot(),
+                "telemetry_peers": telemetry_peers,
+            }
+        )
+        return data
+
+    def start(self) -> None:
+        if pydivert is None:
+            raise RuntimeError(
+                "pydivert is not installed. Run: pip install pydivert geoip2 requests"
+            )
+        if not is_windows_admin():
+            raise PermissionError(
+                "Administrator privileges are required for WinDivert. "
+                "Please run PowerShell as Administrator."
+            )
+
+        self._handle = pydivert.WinDivert(self.filter_str)
+        self._handle.open()
+        try:
+            self._handle.set_param(pydivert.Param.QUEUE_LEN, self.queue_len)
+            self._handle.set_param(pydivert.Param.QUEUE_TIME, self.queue_time_ms)
+        except Exception as exc:
+            log.warning("Could not tune WinDivert queue params: %s", exc)
+
+        self._capture_thread = threading.Thread(
+            target=self._capture_loop, name="windivert-capture", daemon=False
+        )
+        self._capture_thread.start()
+        log.debug("WinDivert started with filter: %s", self.filter_str)
+
+    def _capture_loop(self) -> None:
+        while not self._stop_event.is_set():
+            try:
+                packet = self._handle.recv()
+            except Exception:
+                # Expected when self._handle.close() is called on shutdown.
+                break
+
+            self._packets_total += 1
+            remote_ip = packet.dst_addr if packet.is_outbound else packet.src_addr
+
+            # Always pass private/loopback/special subnets and our own GeoIP fallback API immediately.
+            if (
+                not remote_ip
+                or is_private_or_special_ipv4(remote_ip)
+                or remote_ip in self.resolver.self_bypass_ips
+            ):
+                self._safe_send(packet)
+                continue
+
+            proto, port = _packet_proto_and_port(packet)
+
+            # Resolve local socket -> PID -> process_name via non-blocking cache.
+            local_port = 0
+            if proto in ("TCP", "UDP"):
+                local_port = int(
+                    (packet.src_port if packet.is_outbound else packet.dst_port) or 0
+                )
+            _, process_name = self.socket_mapper.lookup(proto, local_port)
+
+            should_apply, _ = self.process_filter.should_apply_delay_rules(
+                proto, process_name
+            )
+            if not should_apply:
+                self._packets_bypassed_process += 1
+                self._safe_send(packet)
+                continue
+
+            def _on_async_geo(
+                resolved_ip: str,
+                resolved_geo: GeoInfo,
+                _proc: str = process_name,
+                _proto: str = proto,
+                _port: int = port,
+            ) -> None:
+                _, act = self.engine.evaluate(resolved_ip, resolved_geo)
+                self._log_ip(
+                    resolved_ip, _proto, _port, _proc, resolved_geo, act, enriched=True
+                )
+
+            geo = self.resolver.lookup(remote_ip, on_async_resolved=_on_async_geo)
+            total_delay_ms, action = self.engine.evaluate(remote_ip, geo)
+            measured_rtt = self._record_rtt_sample(
+                remote_ip, packet.is_outbound, geo, total_delay_ms
+            )
+
+            if geo is not None:
+                self._log_ip(
+                    remote_ip,
+                    proto,
+                    port,
+                    process_name,
+                    geo,
+                    action,
+                    measured_rtt_ms=measured_rtt,
+                    enriched=False,
+                )
+
+            delay_sec = self.engine.packet_delay_sec(total_delay_ms, packet.is_outbound)
+            if delay_sec > 0.0:
+                self._packets_delayed += 1
+                self.delay_queue.enqueue(packet, delay_sec)
+            else:
+                self._safe_send(packet)
+
+    def stop(self) -> None:
+        self._stop_event.set()
+        # 1. Flush all held packets back into the stack BEFORE closing WinDivert.
+        flushed = self.delay_queue.flush_all()
+        if flushed:
+            log.info("Flushed %d held packets before shutdown.", flushed)
+        self.delay_queue.stop_and_flush()
+
+        # 2. Close WinDivert handle so Windows networking immediately returns to normal.
+        with self._send_lock:
+            handle = self._handle
+            self._handle = None
+        if handle is not None:
+            try:
+                handle.close()
+            except Exception:
+                pass
+
+        if self._capture_thread is not None:
+            self._capture_thread.join(timeout=2.0)
+        self.socket_mapper.stop()
+        self.resolver.close()
+        log.info("WinDivert handle closed cleanly; normal network traffic restored.")
+
+
+def _parse_version_tuple(tag: str) -> Tuple[int, ...]:
+    nums = [int(x) for x in re.findall(r"\d+", str(tag))]
+    return tuple(nums) if nums else (0,)
+
+
+class UpdateChecker:
+    """Non-blocking background GitHub Releases update checker."""
+
+    def __init__(self, updater_cfg: Dict[str, Any]) -> None:
+        self.enabled = bool(updater_cfg.get("enabled", True))
+        self.github_repo = str(
+            updater_cfg.get("github_repo", "zloybik/Only-Vladivostok-Server-Faceit-V2")
+        ).strip()
+        self.timeout_sec = float(updater_cfg.get("timeout_sec", 5.0))
+        self._lock = threading.Lock()
+        self._state: Dict[str, Any] = {
+            "enabled": self.enabled,
+            "current_version": APP_VERSION,
+            "github_repo": self.github_repo,
+            "repo_url": f"https://github.com/{self.github_repo}" if self.github_repo else "",
+            "status": "idle" if self.enabled else "disabled",
+            "update_available": False,
+            "latest_version": "",
+            "release_url": "",
+            "download_url": "",
+        }
+        if self.enabled and self.github_repo:
+            self.trigger_check()
+
+    def trigger_check(self) -> None:
+        if not self.enabled or not self.github_repo:
+            return
+        threading.Thread(
+            target=self._check_worker, name="github-update-check", daemon=True
+        ).start()
+
+    def _check_worker(self) -> None:
+        api_url = f"https://api.github.com/repos/{self.github_repo}/releases/latest"
+        headers = {
+            "Accept": "application/vnd.github+json",
+            "User-Agent": f"PathfinderRelay/{APP_VERSION}",
+        }
+        try:
+            status_code = 0
+            data: Dict[str, Any] = {}
+            if requests is not None:
+                resp = requests.get(api_url, headers=headers, timeout=self.timeout_sec)
+                status_code = resp.status_code
+                if status_code == 200:
+                    data = resp.json()
+            else:
+                import urllib.error
+                import urllib.request
+
+                req = urllib.request.Request(api_url, headers=headers)
+                try:
+                    with urllib.request.urlopen(req, timeout=self.timeout_sec) as resp:
+                        status_code = resp.status
+                        if status_code == 200:
+                            data = json.loads(resp.read().decode("utf-8"))
+                except urllib.error.HTTPError as he:
+                    status_code = he.code
+
+            if status_code == 404:
+                with self._lock:
+                    self._state["status"] = "no_releases"
+                    self._state["update_available"] = False
+                return
+
+            if status_code != 200 or not isinstance(data, dict):
+                with self._lock:
+                    self._state["status"] = "check_failed"
+                return
+
+            tag = str(data.get("tag_name") or "").strip()
+            html_url = str(
+                data.get("html_url")
+                or f"https://github.com/{self.github_repo}/releases/latest"
+            )
+            dl_url = html_url
+            for asset in data.get("assets", []) or []:
+                aname = str(asset.get("name", "")).lower()
+                if aname.endswith(".zip") or aname.endswith(".exe"):
+                    dl_url = str(asset.get("browser_download_url") or html_url)
+                    break
+
+            is_newer = _parse_version_tuple(tag) > _parse_version_tuple(APP_VERSION)
+            with self._lock:
+                self._state["latest_version"] = tag
+                self._state["release_url"] = html_url
+                self._state["download_url"] = dl_url
+                self._state["update_available"] = is_newer
+                self._state["status"] = "update_available" if is_newer else "up_to_date"
+
+            if is_newer:
+                print(
+                    f"\n{Ansi.BOLD}{Ansi.YELLOW}UPDATE AVAILABLE:{Ansi.RESET} "
+                    f"{Ansi.GREEN}{tag}{Ansi.RESET} (current v{APP_VERSION}) -> "
+                    f"{Ansi.CYAN}{html_url}{Ansi.RESET}\n",
+                    flush=True,
+                )
+        except Exception:
+            with self._lock:
+                self._state["status"] = "offline"
+
+    def snapshot(self) -> Dict[str, Any]:
+        with self._lock:
+            return dict(self._state)
+
+
+def make_control_handler(
+    engine: PolicyEngine,
+    interceptor: WinDivertInterceptor,
+    visual_ping: VisualPingDisplay,
+    process_filter: ProcessFilter,
+    updater: UpdateChecker,
+    expected_token: str,
+) -> type[BaseHTTPRequestHandler]:
+    class ControlHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:
+            # Suppress noisy default HTTP access logs so live IP logs stay readable.
+            return
+
+        def _send_json(self, code: int, body: Dict[str, Any]) -> None:
+            raw = json.dumps(body, indent=2).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def _check_auth(self) -> bool:
+            auth = self.headers.get("Authorization", "")
+            token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+            if not expected_token or not hmac.compare_digest(token, expected_token):
+                self._send_json(401, {"error": "Invalid token"})
+                return False
+            return True
+
+        def _read_json(self) -> Dict[str, Any]:
+            length = int(self.headers.get("Content-Length", "0"))
+            if length > 1024 * 1024:
+                raise ValueError("Request body too large")
+            if length == 0:
+                return {}
+            raw = self.rfile.read(length)
+            return json.loads(raw.decode("utf-8"))
+
+        def _full_status(self, snap: Dict[str, Any]) -> Dict[str, Any]:
+            merged = dict(snap)
+            merged.update(interceptor.stats())
+            merged["update"] = updater.snapshot()
+            return merged
+
+        def do_GET(self) -> None:
+            path = self.path.split("?")[0]
+            if path == "/pathfinder-upper.png":
+                img_path = os.path.join(SCRIPT_DIR, "pathfinder-upper.png")
+                if not os.path.isfile(img_path):
+                    self._send_json(404, {"error": "pathfinder-upper.png not found"})
+                    return
+                with open(img_path, "rb") as fh:
+                    raw = fh.read()
+                self.send_response(200)
+                self.send_header("Content-Type", "image/png")
+                self.send_header("Content-Length", str(len(raw)))
+                self.send_header("Cache-Control", "public, max-age=3600")
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+
+            if path in ("/", "/index.html", "/ui"):
+                ui_path = os.path.join(SCRIPT_DIR, "ui.html")
+                if not os.path.isfile(ui_path):
+                    self._send_json(404, {"error": "ui.html not found"})
+                    return
+                with open(ui_path, "r", encoding="utf-8") as fh:
+                    html = fh.read().replace("__RELAY_AUTH_TOKEN__", expected_token)
+                raw = html.encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+
+            if not self._check_auth():
+                return
+            if path == "/status":
+                self._send_json(
+                    200,
+                    {"ok": True, "status": self._full_status(engine.status_snapshot())},
+                )
+            else:
+                self._send_json(404, {"error": f"Unknown route: GET {path}"})
+
+        def do_POST(self) -> None:
+            if not self._check_auth():
+                return
+            path = self.path.split("?")[0]
+            try:
+                payload = self._read_json()
+                if path in ("/panic", "/reset"):
+                    snap = engine.panic_reset()
+                    self._send_json(
+                        200,
+                        {
+                            "ok": True,
+                            "action": "panic_reset",
+                            "status": self._full_status(snap),
+                        },
+                    )
+                elif path == "/toggle":
+                    snap = engine.apply_toggle(payload)
+                    self._send_json(
+                        200, {"ok": True, "status": self._full_status(snap)}
+                    )
+                elif path == "/rules":
+                    snap = engine.update_rules(payload)
+                    self._send_json(
+                        200, {"ok": True, "status": self._full_status(snap)}
+                    )
+                elif path == "/visual-ping":
+                    visual_ping.update(payload)
+                    self._send_json(
+                        200,
+                        {"ok": True, "status": self._full_status(engine.status_snapshot())},
+                    )
+                elif path == "/process-filter":
+                    process_filter.update(payload)
+                    interceptor.delay_queue.flush_all()
+                    self._send_json(
+                        200,
+                        {"ok": True, "status": self._full_status(engine.status_snapshot())},
+                    )
+                elif path == "/check-update":
+                    updater.trigger_check()
+                    self._send_json(
+                        200,
+                        {"ok": True, "status": self._full_status(engine.status_snapshot())},
+                    )
+                elif path == "/config":
+                    if "visual_ping" in payload and isinstance(payload["visual_ping"], dict):
+                        visual_ping.replace_from_dict(payload["visual_ping"], save=False)
+                    if "process_filter" in payload and isinstance(payload["process_filter"], dict):
+                        process_filter.replace_from_dict(payload["process_filter"], save=False)
+                    snap = engine.replace_policy(payload)
+                    self._send_json(
+                        200, {"ok": True, "status": self._full_status(snap)}
+                    )
+                else:
+                    self._send_json(404, {"error": f"Unknown route: POST {path}"})
+            except (ValueError, json.JSONDecodeError) as exc:
+                self._send_json(400, {"error": str(exc)})
+
+    return ControlHandler
+
+
+def run_server(config_path: str, open_ui: bool = False) -> None:
+    with open(config_path, "r", encoding="utf-8") as fh:
+        config = json.load(fh)
+
+    ctrl_cfg = config.get("control", {})
+    ctrl_host = str(ctrl_cfg.get("listen_host", "127.0.0.1"))
+    ctrl_port = int(ctrl_cfg.get("port", 9090))
+    auth_token = str(ctrl_cfg.get("auth_token", ""))
+
+    if ctrl_host != "127.0.0.1" and auth_token == "CHANGE_ME_TO_A_STRONG_RANDOM_TOKEN":
+        log.warning("Default control auth_token is in use on non-localhost binding! Change it in %s.", config_path)
+
+    engine = PolicyEngine(config, config_path)
+    visual_ping = VisualPingDisplay(engine.config, engine.save_to_disk)
+    process_filter = ProcessFilter(engine.config, engine.save_to_disk)
+    updater = UpdateChecker(config.get("updater", {}))
+    resolver = GeoIPResolver(config.get("geoip", {}))
+    interceptor = WinDivertInterceptor(
+        config, engine, resolver, visual_ping, process_filter
+    )
+
+    handler_cls = make_control_handler(
+        engine, interceptor, visual_ping, process_filter, updater, auth_token
+    )
+    try:
+        http_server = ThreadingHTTPServer((ctrl_host, ctrl_port), handler_cls)
+    except OSError as exc:
+        raise RuntimeError(
+            f"Control port {ctrl_host}:{ctrl_port} is already in use ({exc}). "
+            "Close any running relay_server.py or PathfinderRelay.exe first."
+        ) from exc
+    http_thread = threading.Thread(
+        target=http_server.serve_forever, name="control-http", daemon=True
+    )
+    http_thread.start()
+
+    stop_event = threading.Event()
+
+    def _handle_sig(_signum: int, _frame: Any) -> None:
+        stop_event.set()
+
+    signal.signal(signal.SIGINT, _handle_sig)
+    if hasattr(signal, "SIGTERM"):
+        signal.signal(signal.SIGTERM, _handle_sig)
+
+    try:
+        interceptor.start()
+        ui_url = f"http://{ctrl_host}:{ctrl_port}/"
+        if open_ui:
+            try:
+                webbrowser.open(ui_url)
+            except Exception:
+                pass
+
+        mmdb_line = (
+            f"{Ansi.GREEN}READY{Ansi.RESET} ({resolver.mmdb_node_count:,} nodes | built {resolver.mmdb_build_date})"
+            if resolver.mmdb_loaded
+            else f"{Ansi.YELLOW}HTTP FALLBACK{Ansi.RESET} (GeoLite2-City.mmdb not found)"
+        )
+        pf_snap = process_filter.snapshot()
+        proc_line = (
+            ", ".join(pf_snap["target_processes"])
+            if pf_snap["enabled"] and pf_snap["target_processes"]
+            else "ALL PROCESSES"
+        )
+        bypass_line = ", ".join(config.get("bypass_cities", [])) or "none"
+        delay_line = (
+            f"{Ansi.RED}+{engine.extra_delay_ms} ms{Ansi.RESET} ({engine.delay_direction})"
+            if engine.global_enabled
+            else f"{Ansi.GREEN}0 ms (OFF){Ansi.RESET}"
+        )
+
+        print(
+            f"\n{Ansi.DIM}{'=' * 68}{Ansi.RESET}\n"
+            f"  {Ansi.BOLD}{Ansi.WHITE}PATHFINDER{Ansi.RESET}  {Ansi.DIM}|{Ansi.RESET}  "
+            f"{Ansi.CYAN}WinDivert GeoIP Relay v2.0{Ansi.RESET}\n"
+            f"{Ansi.DIM}{'=' * 68}{Ansi.RESET}\n"
+            f"  {Ansi.BOLD}Web UI     :{Ansi.RESET} {Ansi.CYAN}{ui_url}{Ansi.RESET}\n"
+            f"  {Ansi.BOLD}GeoIP DB   :{Ansi.RESET} {mmdb_line}\n"
+            f"  {Ansi.BOLD}Delay      :{Ansi.RESET} {delay_line}  {Ansi.DIM}|{Ansi.RESET}  "
+            f"{Ansi.GREEN}Priority 0ms: {bypass_line}{Ansi.RESET}\n"
+            f"  {Ansi.BOLD}Processes  :{Ansi.RESET} {proc_line} {Ansi.DIM}(browsers stay 0ms){Ansi.RESET}\n"
+            f"{Ansi.DIM}{'-' * 68}{Ansi.RESET}\n"
+            f"  {Ansi.CYAN}What this does:{Ansi.RESET}\n"
+            f"    Adds network delay ONLY to selected FACEIT server regions using\n"
+            f"    destination IP GeoIP lookup. No memory reading, no DLL injection,\n"
+            f"    and no packet content modification. Other apps stay at 0ms.\n"
+            f"{Ansi.DIM}{'-' * 68}{Ansi.RESET}\n"
+            f"  {Ansi.YELLOW}Quick Guide:{Ansi.RESET}\n"
+            f"    1. Keep this window open while queuing.\n"
+            f"    2. Ban or allow servers in the Web UI ({ui_url}).\n"
+            f"    3. Restart FACEIT AC once and wait 5-10 min (pings do NOT update instantly).\n"
+            f"    4. {Ansi.BOLD}{Ansi.YELLOW}IMPORTANT: Do not forget to close this program (Ctrl+C) as soon as you find a match!{Ansi.RESET}\n"
+            f"    5. {Ansi.DIM}Tip: If Vladivostok ping is ~200ms, use ExitLag on FACEIT or contact your ISP.{Ansi.RESET}\n"
+            f"{Ansi.DIM}{'=' * 68}{Ansi.RESET}\n"
+            f"{Ansi.DIM}TIME     IP              PROTO PORT  PROCESS            LOCATION                   ACTION{Ansi.RESET}",
+            flush=True,
+        )
+
+        while not stop_event.is_set():
+            stop_event.wait(timeout=0.25)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        interceptor.stop()
+        http_server.shutdown()
+        http_server.server_close()
+        log.info("Shutdown complete.")
+
+
+def main() -> None:
+    enable_windows_ansi()
+    parser = argparse.ArgumentParser(
+        description="Transparent Windows WinDivert GeoIP delay interceptor"
+    )
+    parser.add_argument(
+        "-c",
+        "--config",
+        default="config.json",
+        help="Path to config.json (default: config.json)",
+    )
+    parser.add_argument(
+        "--update-geoip",
+        action="store_true",
+        help="Download/update GeoLite2-City.mmdb from free mirrors and exit",
+    )
+    parser.add_argument(
+        "--open-ui",
+        action="store_true",
+        help="Open the local Web UI dashboard in your browser on startup",
+    )
+    args = parser.parse_args()
+    cfg_path = resolve_local_path(args.config)
+
+    if args.update_geoip:
+        geo_cfg: Dict[str, Any] = {}
+        if os.path.isfile(cfg_path):
+            with open(cfg_path, "r", encoding="utf-8") as fh:
+                geo_cfg = json.load(fh).get("geoip", {})
+        dest_mmdb = resolve_local_path(str(geo_cfg.get("mmdb_path", "GeoLite2-City.mmdb")))
+        urls = list(geo_cfg.get("mmdb_download_urls", DEFAULT_MMDB_URLS))
+        ok = download_mmdb(dest_mmdb, urls)
+        sys.exit(0 if ok else 1)
+
+    open_ui = bool(args.open_ui) or bool(getattr(sys, "frozen", False))
+    try:
+        run_server(cfg_path, open_ui=open_ui)
+    except (PermissionError, RuntimeError) as exc:
+        log.error("%s", exc)
+        if getattr(sys, "frozen", False):
+            input("\nPress Enter to exit...")
+        sys.exit(1)
+    except Exception:
+        log.error("Unhandled crash:\n%s", traceback.format_exc())
+        if getattr(sys, "frozen", False):
+            input("\nPress Enter to exit...")
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
