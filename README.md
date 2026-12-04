@@ -1,26 +1,56 @@
-# PATHFINDER — WinDivert GeoIP Relay v2.0
+<div align="center">
+  <img src="pathfinder-upper.png" alt="PATHFINDER" width="96" />
+  <h1>PATHFINDER — WinDivert GeoIP Relay v2.0</h1>
+  <p>
+    <strong>Transparent Windows GeoIP server delay controller for FACEIT (JA / EN Web UI)</strong><br />
+    <sub>Prioritize Vladivostok / Novosibirsk at 0 ms while pushing unwanted server regions to +1000 ms.</sub>
+  </p>
+  <p>
+    <img src="https://img.shields.io/badge/status-BETA%20TEST-f59e0b?style=for-the-badge" alt="Beta Status" />
+    <img src="https://img.shields.io/badge/version-v2.0.0--beta-22c55e?style=for-the-badge" alt="Version" />
+    <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-3b82f6?style=for-the-badge" alt="Windows" />
+    <img src="https://img.shields.io/badge/UI-JA%20%2F%20EN-111111?style=for-the-badge" alt="JA / EN UI" />
+  </p>
+  <p>
+    <a href="#english-guide"><strong>English Guide</strong></a> &nbsp;·&nbsp;
+    <a href="#日本語ガイド"><strong>日本語ガイド</strong></a> &nbsp;·&nbsp;
+    <a href="https://github.com/zloybik/Only-Vladivostok-Server-Faceit-V2/releases"><strong>Download Releases</strong></a>
+  </p>
+</div>
 
-A lightweight, transparent Windows network-level GeoIP delay controller with a built-in local Web UI (`JA / EN`) and CLI (`pc_ctl.py`).
+---
 
-Instead of browser extensions (which no longer affect FACEIT Anti-Cheat's server ping checks), **PATHFINDER** uses Windows `WinDivert` + an offline MaxMind `GeoLite2-City.mmdb` database to add configurable network latency (`+1000 ms` by default) **only** to selected server regions for `faceitservice.exe` / `faceitclient.exe`, while keeping priority cities (e.g. **Vladivostok**), browsers, and all other applications at `0 ms`.
+> [!WARNING]
+> **BETA TEST NOTICE / ベータテスト中**
+> This tool is currently in **public beta (`v2.0.0-beta`)**. Features, UI, and GeoIP rules may change between updates. If you find any bugs or routing quirks, please open an Issue!
+> 本ツールは現在 **ベータテスト中（v2.0.0-beta）** です。不具合や気づいた点があれば Issue にてお知らせください。
 
-> [English Guide](#english-guide) | [日本語ガイド](#日本語ガイド)
+---
+
+## Choose Your Download / ダウンロード版の選び方
+
+Every GitHub Release includes **two packages** — pick whichever you prefer:
+
+| Package | Best For | Requirements | Antivirus Notes |
+|---|---|---|---|
+| **`PathfinderRelay-v2.0.0-beta-exe.zip`** | Quick plug-and-play (double-click `PathfinderRelay.exe`) | Windows 10/11 (Admin UAC) | Unsigned `.exe` may trigger SmartScreen / false positives |
+| **`PathfinderRelay-v2.0.0-beta-source.zip`** | Transparent open-source run (double-click `start.bat`) | Windows 10/11 + Python 3.9+ | **Zero** `.exe` AV false positives; 100% readable source |
 
 ---
 
 ## English Guide
 
 ### What It Does (and Does NOT Do)
-- **What it does**: Inspects destination IPs of packets sent by configured target processes (`faceitservice.exe`, `faceitclient.exe`), resolves Country/City offline via `GeoLite2-City.mmdb` (with rate-limited HTTP city fallback + local cache), and delays packets to banned regions by `+1000 ms` before reinjecting them cleanly.
+- **What it does**: Uses Windows `WinDivert` + an offline MaxMind `GeoLite2-City.mmdb` database (with rate-limited HTTP city fallback + local cache) to add `+1000 ms` network delay **only** to selected server regions for `faceitservice.exe` / `faceitclient.exe`.
 - **What it does NOT do**:
   - Does **NOT** read or modify game memory.
   - Does **NOT** inject DLLs or hook any process.
-  - Does **NOT** inspect or alter packet payloads.
-  - Does **NOT** slow down browsers, Discord, or other unrelated apps (`unmatched_action: "bypass"` -> `0 ms`).
+  - Does **NOT** inspect or alter packet contents.
+  - Does **NOT** lag browsers, Discord, or other apps (`unmatched_action: "bypass"` -> `0 ms`).
 
 > [!IMPORTANT]
 > **Do not forget to close this program (`Ctrl+C` in the console) or click `PANIC RESET (0ms)` as soon as you find a match!**
-> Pressing `Ctrl+C` immediately flushes all held packets and unloads the WinDivert driver so your connection returns to normal with zero packet loss.
+> Pressing `Ctrl+C` immediately flushes all held packets and safely unloads the WinDivert driver.
 
 > [!NOTE]
 > **Pings do NOT update instantly on FACEIT!**
@@ -32,25 +62,18 @@ Instead of browser extensions (which no longer affect FACEIT Anti-Cheat's server
 
 ### Quick Start
 
-#### Option 1: Prebuilt Release (`.zip`)
-1. Download and extract `PathfinderRelay.zip`.
-2. Run **`PathfinderRelay.exe`** (accept the Administrator UAC prompt required by WinDivert).
-3. The **PATHFINDER Web UI** opens automatically at `http://127.0.0.1:9090/`.
-
-#### Option 2: Run from Source (Python 3.9+)
-1. Double-click **`start.bat`** (automatically requests Administrator privileges, installs `pydivert`, `geoip2`, `requests` if needed, downloads `GeoLite2-City.mmdb` if missing, and opens the Web UI).
-2. Or run manually from an **Administrator PowerShell**:
-   ```powershell
-   pip install pydivert geoip2 requests
-   python relay_server.py -c config.json --open-ui
-   ```
+1. **EXE version (`PathfinderRelay-v2.0.0-beta-exe.zip`)**:
+   - Extract the zip and run **`PathfinderRelay.exe`** (accept Administrator UAC).
+   - The **PATHFINDER Web UI** opens automatically at `http://127.0.0.1:9090/`.
+2. **Source / `start.bat` version (`PathfinderRelay-v2.0.0-beta-source.zip`)**:
+   - Extract the zip and double-click **`start.bat`**.
+   - It automatically requests Admin UAC, installs `pydivert`, `geoip2`, `requests`, downloads `GeoLite2-City.mmdb` if missing, and opens the Web UI.
 
 ### Usage Workflow
-1. Open **PATHFINDER** and choose which regions to ban (`BAN +1000ms`) or allow (`ALLOW 0ms`) in the Web UI (`JA / EN` switch in the top right).
-   - **Vladivostok** is prioritized at `0 ms` by default.
-   - Use the **Allow Novosibirsk** toggle to quickly include or ban Novosibirsk.
-   - Click any server row to toggle it, or use **Ban All / Allow All**.
-2. **Restart FACEIT Anti-Cheat once** so it sends a fresh ping burst, then wait **5–10 minutes** for FACEIT's rolling CQS server bars to refresh.
+1. In the Web UI (`JA / EN` switch top-right), click any server row to toggle **`BAN +1000ms`** or **`ALLOW 0ms`** (or use **Ban All / Allow All**).
+   - **Vladivostok** is always prioritized at `0 ms`.
+   - Use **Allow Novosibirsk** to quickly include or ban Novosibirsk.
+2. **Restart FACEIT Anti-Cheat once** and **wait 5–10 minutes** for FACEIT's server bars to refresh.
 3. **As soon as you find a match**, close the console (`Ctrl+C`) or click **PANIC RESET (0ms)**.
 
 ### CLI Control (`pc_ctl.py`)
@@ -64,7 +87,7 @@ python pc_ctl.py panic
 ```
 
 ### Building the `.exe` Yourself
-Run **`build_exe.bat`** — it builds a clean `--onedir --noupx --uac-admin` package (`dist\PathfinderRelay\PathfinderRelay.exe` + `dist\PathfinderRelay.zip`) using PyInstaller.
+Run **`build_exe.bat`** — builds a clean `--onedir --noupx --uac-admin` package (`dist\PathfinderRelay\PathfinderRelay.exe` + `.zip`).
 
 ---
 
@@ -90,23 +113,20 @@ Run **`build_exe.bat`** — it builds a clean `--onedir --noupx --uac-admin` pac
 
 ### クイックスタート
 
-#### 方法 1: リリース版（`.zip`）を使う
-1. `PathfinderRelay.zip` を解凍します。
-2. **`PathfinderRelay.exe`** を実行します（WinDivert に必要な管理者権限の確認ダイアログで「はい」を押してください）。
-3. ブラウザで自動的に **PATHFINDER Web UI**（`http://127.0.0.1:9090/`）が開きます。
-
-#### 方法 2: ソースコードから実行する（Python 3.9+）
-1. **`start.bat`** をダブルクリックします（管理者権限の取得、必要パッケージのインストール、`GeoLite2-City.mmdb` の自動取得、Web UI 起動まで自動で行います）。
+1. **EXE 版（`PathfinderRelay-v2.0.0-beta-exe.zip`）**:
+   - 解凍して **`PathfinderRelay.exe`** を実行します（管理者権限の確認で「はい」）。
+   - 自動的にブラウザで **PATHFINDER Web UI**（`http://127.0.0.1:9090/`）が開きます。
+2. **`start.bat`（ソース）版（`PathfinderRelay-v2.0.0-beta-source.zip`）**:
+   - Python 3.9+ が入っていれば **`start.bat`** をダブルクリックするだけです（管理者権限取得・パッケージ導入・`GeoLite2-City.mmdb` 取得・UI 起動まで自動）。
 
 ### 使い方
-1. Web UI（右上で `JA / EN` 切替可能）でサーバーの **BAN（+1000ms） / 許可（0ms）** を設定します。
+1. Web UI（右上で `JA / EN` 切替可能）で各サーバー行をクリックして **BAN（+1000ms） / 許可（0ms）** を設定します。
    - **ウラジオストク**はデフォルトで `0ms` 優先です。
-   - **ノボシビルスク許可**スイッチでノボシビルスクの許可 / BAN をワンクリックで切り替えられます。
-   - 一覧の各行クリック、または **全てBAN / 全て許可** で一括切り替えできます。
-2. サーバー一覧のバーが更新されない場合は **FACEIT アンチチートを1回再起動** し、FACEIT 側の測定値が更新されるまで **5〜10分** ほど待ってください。
+   - **ノボシビルスク許可**スイッチでノボシビルスクの許可 / BAN をワンクリック切替できます。
+2. ルール変更後は **FACEIT アンチチートを1回再起動** し、**5〜10分** ほど待ってページを更新します。
 3. **マッチが見つかったら、必ずコンソールを `Ctrl+C` で閉じる（または `緊急リセット` を押す）** ようにしてください。
 
 ---
 
 ### Disclaimer
-This project is provided for network routing diagnostics and educational purposes. Use responsibly and at your own risk.
+Provided for network routing diagnostics and educational purposes. Use responsibly and at your own risk.
