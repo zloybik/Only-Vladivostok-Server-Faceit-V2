@@ -1,6 +1,6 @@
 {
   "interceptor": {
-    "windivert_filter": "!loopback and ip and (udp or icmp or (tcp and tcp.DstPort != 9090 and tcp.SrcPort != 9090))",
+    "windivert_filter": "!loopback and ip and udp",
     "queue_len": 8192,
     "queue_time_ms": 2000,
     "max_held_packets": 16384
@@ -74,8 +74,9 @@
   },
   "delay": {
     "global_enabled": true,
+    "ban_mode": "drop",
     "extra_delay_ms": 1000,
-    "delay_direction": "split"
+    "delay_direction": "outbound"
   },
   "visual_ping": {
     "enabled": false,
@@ -91,7 +92,7 @@
     ],
     "unmatched_action": "bypass",
     "match_icmp": false,
-    "refresh_interval_ms": 250,
+    "refresh_interval_ms": 50,
     "cache_ttl_sec": 5.0
   },
   "bypass_cities": [
@@ -124,5 +125,6 @@
       "Novosibirsk"
     ],
     "ips": []
-  }
+  },
+  "discovered_regions": {}
 }

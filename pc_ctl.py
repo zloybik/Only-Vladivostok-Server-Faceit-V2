@@ -79,15 +79,15 @@ def print_status(resp: Dict[str, Any]) -> None:
         f"match_icmp={pf.get('match_icmp', False)} | targets=[{pf_targets}]"
     )
     print(
-        f"Global Enabled    : {st.get('global_enabled')}\n"
+        f"Global Enabled    : {st.get('global_enabled')} (ban_mode={st.get('ban_mode', 'delay')})\n"
         f"Real Extra Delay  : +{st.get('extra_delay_ms')} ms ({st.get('delay_direction')})\n"
         f"Process Filter    : {pf_summary}\n"
         f"Socket Mapper     : backend={st.get('socket_mapper_backend', 'unknown')} tcp_ports={st.get('cached_tcp_sockets', 0)} udp_ports={st.get('cached_udp_sockets', 0)}\n"
         f"Visual Ping       : {vp_summary}\n"
         f"GeoIP Mode        : {st.get('geoip_mode', 'unknown')} | MMDB: {mmdb_info}\n"
         f"GeoIP Cache       : total={st.get('cached_ips', 0)} (pos={st.get('cache_positive', 0)}, neg={st.get('cache_negative', 0)}) | mmdb_hits={st.get('mmdb_hits', 0)} partial_city_misses={st.get('mmdb_partial_city_misses', 0)} mmdb_misses={st.get('mmdb_misses', 0)} http_enriched={st.get('http_city_enriched', 0)} http_hits={st.get('http_hits', 0)} 429s={st.get('http_rate_limited', 0)}\n"
-        f"Seen External IPs : {st.get('seen_external_ips', 0)}\n"
-        f"Packets           : total={st.get('packets_total', 0)} delayed={st.get('packets_delayed', 0)} bypassed_proc={st.get('packets_bypassed_process', 0)} held={st.get('held_packets', 0)}\n"
+        f"Seen External IPs : {st.get('seen_external_ips', 0)} | Discovered Regions: {len(st.get('discovered_regions', {}))}\n"
+        f"Packets           : total={st.get('packets_total', 0)} delayed={st.get('packets_delayed', 0)} dropped={st.get('packets_dropped', 0)} bypassed_proc={st.get('packets_bypassed_process', 0)} held={st.get('held_packets', 0)}\n"
         f"Bypass Cities     : {', '.join(st.get('bypass_cities', [])) or '(none)'}\n"
         f"Bypass IPs        : {len(st.get('bypass_ips', []))} entries\n"
         f"Delayed Countries : {', '.join(delayed.get('countries', [])) or '(none)'}\n"
@@ -150,8 +150,15 @@ def main() -> None:
     p_off = sub.add_parser("off", help="Disable delay globally and flush held packets")
     p_off.add_argument("--save", action="store_true", help="Persist change on disk")
 
-    p_delay = sub.add_parser("delay", help="Set explicit extra_delay_ms (e.g. 1000 or 0)")
+    p_delay = sub.add_parser("delay", help="Set explicit extra_delay_ms or ban_mode (delay/drop)")
     p_delay.add_argument("ms", type=int, help="Delay in milliseconds")
+    p_delay.add_argument(
+        "--mode",
+        dest="ban_mode",
+        choices=("delay", "drop"),
+        default=None,
+        help="Ban mode: 'delay' (+ms) or 'drop' (100%% loss / cqs 0)",
+    )
     p_delay.add_argument(
         "--direction",
         choices=("split", "outbound", "inbound"),
@@ -292,6 +299,8 @@ def main() -> None:
             "extra_delay_ms": max(0, args.ms),
             "save": bool(args.save),
         }
+        if args.ban_mode:
+            payload["ban_mode"] = args.ban_mode
         if args.direction:
             payload["delay_direction"] = args.direction
         resp = api_request(args.url, token, "POST", "/toggle", payload)

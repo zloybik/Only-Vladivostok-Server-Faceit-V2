@@ -122,7 +122,7 @@ def is_private_or_special_ipv4(ip_str: str) -> bool:
     return False
 
 
-APP_VERSION = "2.0.0-beta"
+APP_VERSION = "2.0.1-beta"
 
 if getattr(sys, "frozen", False):
     SCRIPT_DIR = os.path.dirname(os.path.abspath(sys.executable))
@@ -1189,8 +1189,9 @@ class PolicyEngine:
         self._lock = threading.RLock()
 
         self.global_enabled: bool = True
+        self.ban_mode: str = "delay"  # "delay" or "drop"
         self.extra_delay_ms: int = 1000
-        self.delay_direction: str = "split"
+        self.delay_direction: str = "outbound"
 
         self.bypass_cities: Set[str] = set()
         self.bypass_networks: List[ipaddress.IPv4Network] = []
@@ -1198,6 +1199,8 @@ class PolicyEngine:
         self.delayed_cities: Set[str] = set()
         self.delayed_networks: List[ipaddress.IPv4Network] = []
 
+        self._discovered_dirty: bool = False
+        self._last_discovered_save: float = 0.0
         self._flush_callback: Optional[Callable[[], None]] = None
         self._rebuild()
 
@@ -1227,10 +1230,14 @@ class PolicyEngine:
         with self._lock:
             delay_cfg = self.config.get("delay", {})
             self.global_enabled = bool(delay_cfg.get("global_enabled", True))
+            bmode = str(delay_cfg.get("ban_mode", "delay")).strip().lower()
+            if bmode not in ("delay", "drop"):
+                bmode = "delay"
+            self.ban_mode = bmode
             self.extra_delay_ms = max(0, int(delay_cfg.get("extra_delay_ms", 1000)))
-            direction = str(delay_cfg.get("delay_direction", "split")).lower()
+            direction = str(delay_cfg.get("delay_direction", "outbound")).lower()
             if direction not in ("split", "outbound", "inbound"):
-                direction = "split"
+                direction = "outbound"
             self.delay_direction = direction
 
             self.bypass_cities = {
@@ -1257,44 +1264,62 @@ class PolicyEngine:
                 delayed_cfg.get("ips", [])
             )
 
-    def evaluate(self, ip_str: str, geo: Optional[GeoInfo]) -> Tuple[int, str]:
-        """Return (total_rtt_delay_ms, action_label)."""
+    def evaluate(
+        self,
+        ip_str: str,
+        geo: Optional[GeoInfo],
+        proto: str = "",
+        port: int = 0,
+    ) -> Tuple[int, str, str]:
+        """Return (total_rtt_delay_ms, verdict['pass'|'delay'|'drop'], action_label)."""
+        # Always protect DNS (UDP 53) regardless of ban_mode or rules.
+        if proto == "UDP" and port == 53:
+            return 0, "pass", "BYPASS 0 ms (dns:53)"
+
         try:
             ip_obj = ipaddress.IPv4Address(ip_str)
         except ValueError:
-            return 0, "PASS (non-ipv4)"
+            return 0, "pass", "PASS (non-ipv4)"
 
         with self._lock:
             for net in self.bypass_networks:
                 if ip_obj in net:
-                    return 0, "BYPASS 0 ms (bypass_ip)"
+                    return 0, "pass", "BYPASS 0 ms (bypass_ip)"
 
             city_l = geo.city.strip().lower() if geo else ""
             country_l = geo.country.strip().lower() if geo else ""
 
             if city_l and city_l in self.bypass_cities:
-                return 0, f"BYPASS 0 ms (city:{geo.city})"
+                return 0, "pass", f"BYPASS 0 ms (city:{geo.city})"
 
-            if not self.global_enabled or self.extra_delay_ms <= 0:
-                return 0, "PASS 0 ms (global_off)"
+            if not self.global_enabled:
+                return 0, "pass", "PASS 0 ms (global_off)"
 
+            if self.ban_mode == "delay" and self.extra_delay_ms <= 0:
+                return 0, "pass", "PASS 0 ms (0ms)"
+
+            matched_reason: Optional[str] = None
             for net in self.delayed_networks:
                 if ip_obj in net:
-                    return self.extra_delay_ms, f"DELAY +{self.extra_delay_ms} ms (ip)"
+                    matched_reason = "ip"
+                    break
 
-            if city_l and city_l in self.delayed_cities:
+            if matched_reason is None and city_l and city_l in self.delayed_cities:
+                matched_reason = f"city:{geo.city}"
+
+            if matched_reason is None and country_l and country_l in self.delayed_countries:
+                matched_reason = f"country:{geo.country}"
+
+            if matched_reason is not None:
+                if self.ban_mode == "drop":
+                    return 0, "drop", f"DROP 100% ({matched_reason})"
                 return (
                     self.extra_delay_ms,
-                    f"DELAY +{self.extra_delay_ms} ms (city:{geo.city})",
+                    "delay",
+                    f"DELAY +{self.extra_delay_ms} ms ({matched_reason})",
                 )
 
-            if country_l and country_l in self.delayed_countries:
-                return (
-                    self.extra_delay_ms,
-                    f"DELAY +{self.extra_delay_ms} ms (country:{geo.country})",
-                )
-
-            return 0, "PASS 0 ms"
+            return 0, "pass", "PASS 0 ms"
 
     def packet_delay_sec(self, total_delay_ms: int, is_outbound: bool) -> float:
         if total_delay_ms <= 0:
@@ -1312,9 +1337,10 @@ class PolicyEngine:
         with self._lock:
             self.config.setdefault("delay", {})["global_enabled"] = False
             self.config["delay"]["extra_delay_ms"] = 0
+            self.config["delay"]["ban_mode"] = "delay"
             self._rebuild()
         self._trigger_flush()
-        log.warning("PANIC RESET triggered: global_enabled=False, extra_delay_ms=0, held packets flushed")
+        log.warning("PANIC RESET triggered: global_enabled=False, ban_mode=delay, extra_delay_ms=0, held packets flushed")
         return self.status_snapshot()
 
     def apply_toggle(self, payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -1326,6 +1352,14 @@ class PolicyEngine:
                 if not new_global:
                     should_flush = True
                 delay_cfg["global_enabled"] = new_global
+
+            if "ban_mode" in payload:
+                new_mode = str(payload["ban_mode"]).strip().lower()
+                if new_mode not in ("delay", "drop"):
+                    raise ValueError("ban_mode must be 'delay' or 'drop'")
+                if new_mode != self.ban_mode:
+                    should_flush = True
+                delay_cfg["ban_mode"] = new_mode
 
             if "extra_delay_ms" in payload:
                 new_ms = max(0, int(payload["extra_delay_ms"]))
@@ -1421,19 +1455,78 @@ class PolicyEngine:
         self._trigger_flush()
         return self.status_snapshot()
 
-    def save_to_disk(self) -> None:
+    def record_discovered_ip(self, ip_str: str, geo: Optional[GeoInfo]) -> None:
+        """Record discovered external IPs and /24 subnets by region for WireGuard Split-Tunnel."""
+        if geo is None or not geo.has_country:
+            return
+        try:
+            ip_obj = ipaddress.IPv4Address(ip_str)
+            subnet_24 = str(ipaddress.IPv4Network(f"{ip_str}/24", strict=False))
+        except ValueError:
+            return
+
+        region_key = geo.display()
+        should_save = False
+        with self._lock:
+            for net in self.bypass_networks:
+                if ip_obj in net:
+                    return
+            disc = self.config.setdefault("discovered_regions", {})
+            bucket = disc.setdefault(region_key, {"ips": [], "subnets_24": []})
+            changed = False
+            if ip_str not in bucket["ips"]:
+                bucket["ips"].append(ip_str)
+                bucket["ips"].sort()
+                changed = True
+            if subnet_24 not in bucket["subnets_24"]:
+                bucket["subnets_24"].append(subnet_24)
+                bucket["subnets_24"].sort()
+                changed = True
+            if changed:
+                self._discovered_dirty = True
+                now = time.monotonic()
+                if now - self._last_discovered_save >= 10.0:
+                    self._last_discovered_save = now
+                    self._discovered_dirty = False
+                    should_save = True
+        if should_save:
+            try:
+                self.save_to_disk(quiet=True)
+            except OSError:
+                pass
+
+    def flush_discovered_to_disk(self) -> None:
+        with self._lock:
+            if not self._discovered_dirty:
+                return
+            self._discovered_dirty = False
+        try:
+            self.save_to_disk(quiet=True)
+        except OSError:
+            pass
+
+    def clear_discovered(self) -> Dict[str, Any]:
+        with self._lock:
+            self.config["discovered_regions"] = {}
+            self._discovered_dirty = False
+            self.save_to_disk(quiet=True)
+        return self.status_snapshot()
+
+    def save_to_disk(self, quiet: bool = False) -> None:
         tmp_path = f"{self.config_path}.tmp"
         with open(tmp_path, "w", encoding="utf-8") as fh:
             json.dump(self.config, fh, indent=2)
             fh.write("\n")
         os.replace(tmp_path, self.config_path)
-        log.info("Saved updated config to %s", self.config_path)
+        if not quiet:
+            log.info("Saved updated config to %s", self.config_path)
 
     def status_snapshot(self) -> Dict[str, Any]:
         with self._lock:
             delayed_cfg = self.config.get("delayed_rules", {})
             return {
                 "global_enabled": self.global_enabled,
+                "ban_mode": self.ban_mode,
                 "extra_delay_ms": self.extra_delay_ms,
                 "delay_direction": self.delay_direction,
                 "bypass_cities": list(self.config.get("bypass_cities", [])),
@@ -1443,6 +1536,9 @@ class PolicyEngine:
                     "cities": list(delayed_cfg.get("cities", [])),
                     "ips": list(delayed_cfg.get("ips", [])),
                 },
+                "discovered_regions": copy.deepcopy(
+                    self.config.get("discovered_regions", {})
+                ),
             }
 
 
@@ -1560,7 +1656,7 @@ class WinDivertInterceptor:
         self.filter_str = str(
             icfg.get(
                 "windivert_filter",
-                "!loopback and ip and (udp or icmp or (tcp and tcp.DstPort != 9090 and tcp.SrcPort != 9090))",
+                "!loopback and ip and udp",
             )
         )
         self.queue_len = int(icfg.get("queue_len", 8192))
@@ -1585,6 +1681,7 @@ class WinDivertInterceptor:
         self._peer_telemetry: Dict[str, Dict[str, Any]] = {}
         self._packets_total = 0
         self._packets_delayed = 0
+        self._packets_dropped = 0
         self._packets_bypassed_process = 0
 
         self.delay_queue = PacketDelayQueue(
@@ -1670,7 +1767,9 @@ class WinDivertInterceptor:
         else:
             suffix = ""
 
-        if action.startswith("DELAY"):
+        if action.startswith("DROP"):
+            act_color = Ansi.BOLD + Ansi.RED
+        elif action.startswith("DELAY"):
             act_color = Ansi.RED
         elif action.startswith("BYPASS"):
             act_color = Ansi.GREEN
@@ -1717,6 +1816,7 @@ class WinDivertInterceptor:
                 "held_packets": self.delay_queue.held_count(),
                 "packets_total": self._packets_total,
                 "packets_delayed": self._packets_delayed,
+                "packets_dropped": self._packets_dropped,
                 "packets_bypassed_process": self._packets_bypassed_process,
                 "process_filter": self.process_filter.snapshot(),
                 "visual_ping": self.visual_ping.snapshot(),
@@ -1795,13 +1895,20 @@ class WinDivertInterceptor:
                 _proto: str = proto,
                 _port: int = port,
             ) -> None:
-                _, act = self.engine.evaluate(resolved_ip, resolved_geo)
+                self.engine.record_discovered_ip(resolved_ip, resolved_geo)
+                _, _, act = self.engine.evaluate(
+                    resolved_ip, resolved_geo, proto=_proto, port=_port
+                )
                 self._log_ip(
                     resolved_ip, _proto, _port, _proc, resolved_geo, act, enriched=True
                 )
 
             geo = self.resolver.lookup(remote_ip, on_async_resolved=_on_async_geo)
-            total_delay_ms, action = self.engine.evaluate(remote_ip, geo)
+            if geo is not None:
+                self.engine.record_discovered_ip(remote_ip, geo)
+            total_delay_ms, verdict, action = self.engine.evaluate(
+                remote_ip, geo, proto=proto, port=port
+            )
             measured_rtt = self._record_rtt_sample(
                 remote_ip, packet.is_outbound, geo, total_delay_ms
             )
@@ -1818,8 +1925,12 @@ class WinDivertInterceptor:
                     enriched=False,
                 )
 
+            if verdict == "drop":
+                self._packets_dropped += 1
+                continue
+
             delay_sec = self.engine.packet_delay_sec(total_delay_ms, packet.is_outbound)
-            if delay_sec > 0.0:
+            if verdict == "delay" and delay_sec > 0.0:
                 self._packets_delayed += 1
                 self.delay_queue.enqueue(packet, delay_sec)
             else:
@@ -1845,6 +1956,7 @@ class WinDivertInterceptor:
 
         if self._capture_thread is not None:
             self._capture_thread.join(timeout=2.0)
+        self.engine.flush_discovered_to_disk()
         self.socket_mapper.stop()
         self.resolver.close()
         log.info("WinDivert handle closed cleanly; normal network traffic restored.")
@@ -1893,38 +2005,45 @@ class UpdateChecker:
             target=self._check_worker, name="github-update-check", daemon=True
         ).start()
 
+    def _fetch_json(self, url: str, headers: Dict[str, str]) -> Tuple[int, Any]:
+        if requests is not None:
+            resp = requests.get(url, headers=headers, timeout=self.timeout_sec)
+            return resp.status_code, (resp.json() if resp.status_code == 200 else None)
+        import urllib.error
+        import urllib.request
+
+        req = urllib.request.Request(url, headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout_sec) as resp:
+                return resp.status, (
+                    json.loads(resp.read().decode("utf-8")) if resp.status == 200 else None
+                )
+        except urllib.error.HTTPError as he:
+            return he.code, None
+
     def _check_worker(self) -> None:
-        api_url = f"https://api.github.com/repos/{self.github_repo}/releases/latest"
         headers = {
             "Accept": "application/vnd.github+json",
             "User-Agent": f"PathfinderRelay/{APP_VERSION}",
         }
         try:
-            status_code = 0
-            data: Dict[str, Any] = {}
-            if requests is not None:
-                resp = requests.get(api_url, headers=headers, timeout=self.timeout_sec)
-                status_code = resp.status_code
-                if status_code == 200:
-                    data = resp.json()
-            else:
-                import urllib.error
-                import urllib.request
-
-                req = urllib.request.Request(api_url, headers=headers)
-                try:
-                    with urllib.request.urlopen(req, timeout=self.timeout_sec) as resp:
-                        status_code = resp.status
-                        if status_code == 200:
-                            data = json.loads(resp.read().decode("utf-8"))
-                except urllib.error.HTTPError as he:
-                    status_code = he.code
-
+            # Prefer latest stable release; fall back to newest pre-release if only betas exist.
+            status_code, data = self._fetch_json(
+                f"https://api.github.com/repos/{self.github_repo}/releases/latest",
+                headers,
+            )
             if status_code == 404:
-                with self._lock:
-                    self._state["status"] = "no_releases"
-                    self._state["update_available"] = False
-                return
+                status_code, rel_list = self._fetch_json(
+                    f"https://api.github.com/repos/{self.github_repo}/releases?per_page=1",
+                    headers,
+                )
+                if status_code == 200 and isinstance(rel_list, list) and rel_list:
+                    data = rel_list[0]
+                else:
+                    with self._lock:
+                        self._state["status"] = "no_releases"
+                        self._state["update_available"] = False
+                    return
 
             if status_code != 200 or not isinstance(data, dict):
                 with self._lock:
@@ -2098,6 +2217,12 @@ def make_control_handler(
                         200,
                         {"ok": True, "status": self._full_status(engine.status_snapshot())},
                     )
+                elif path == "/discovered/clear":
+                    snap = engine.clear_discovered()
+                    self._send_json(
+                        200,
+                        {"ok": True, "status": self._full_status(snap)},
+                    )
                 elif path == "/config":
                     if "visual_ping" in payload and isinstance(payload["visual_ping"], dict):
                         visual_ping.replace_from_dict(payload["visual_ping"], save=False)
@@ -2181,11 +2306,12 @@ def run_server(config_path: str, open_ui: bool = False) -> None:
             else "ALL PROCESSES"
         )
         bypass_line = ", ".join(config.get("bypass_cities", [])) or "none"
-        delay_line = (
-            f"{Ansi.RED}+{engine.extra_delay_ms} ms{Ansi.RESET} ({engine.delay_direction})"
-            if engine.global_enabled
-            else f"{Ansi.GREEN}0 ms (OFF){Ansi.RESET}"
-        )
+        if not engine.global_enabled:
+            delay_line = f"{Ansi.GREEN}0 ms (OFF){Ansi.RESET}"
+        elif engine.ban_mode == "drop":
+            delay_line = f"{Ansi.BOLD}{Ansi.RED}DROP 100% loss{Ansi.RESET} (UDP 53 & bypass protected)"
+        else:
+            delay_line = f"{Ansi.RED}+{engine.extra_delay_ms} ms{Ansi.RESET} ({engine.delay_direction})"
 
         print(
             f"\n{Ansi.DIM}{'=' * 68}{Ansi.RESET}\n"
