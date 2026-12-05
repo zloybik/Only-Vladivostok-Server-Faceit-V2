@@ -709,11 +709,8 @@
       </div>
 
       <div class="section-head">
-        <div class="section-title" id="tSecRegions">サーバーBAN一覧（行クリックで切替）</div>
-        <div class="mini-actions">
-          <button type="button" class="mini-btn" id="btnBanAll" onclick="setAllRegions(true)">全てBAN</button>
-          <button type="button" class="mini-btn" id="btnAllowAll" onclick="setAllRegions(false)">全て許可</button>
-        </div>
+        <div class="section-title" id="tSecRegions">固定BANリージョン（VDK / NSK 以外）</div>
+        <span class="badge-locked" id="tLockedBadge">LOCKED</span>
       </div>
       <div class="card" style="padding: 4px 10px;">
         <table class="ping-table">
@@ -882,12 +879,10 @@
         tabLive: "ライブ",
         secPriority: "サーバー選択",
         vladTitle: "ウラジオストク許可",
-        vladSub: "オン = 0ms許可 / オフ = BAN (+1000ms)",
+        vladSub: "オン = 0ms許可 / オフ = BAN",
         nskTitle: "ノボシビルスク許可",
-        nskSub: "オン = 0ms許可 / オフ = BAN (+1000ms)",
-        secRegions: "サーバーBAN一覧（行クリックで切替）",
-        btnBanAll: "全てBAN",
-        btnAllowAll: "全て許可",
+        nskSub: "オン = 0ms許可 / オフ = BAN",
+        secRegions: "固定BANリージョン（VDK / NSK 以外）",
         btnPanic: "緊急リセット (PANIC 0ms)",
         secDelay: "遅延エンジン設定",
         globalTitle: "全体遅延を有効化",
@@ -932,12 +927,10 @@
         tabLive: "Live",
         secPriority: "Server Selection",
         vladTitle: "Allow Vladivostok",
-        vladSub: "ON = Allow 0ms / OFF = BAN (+1000ms)",
+        vladSub: "ON = Allow 0ms / OFF = BAN",
         nskTitle: "Allow Novosibirsk",
-        nskSub: "ON = Allow 0ms / OFF = BAN (+1000ms)",
-        secRegions: "Server Ban List (Click any row to toggle)",
-        btnBanAll: "Ban All",
-        btnAllowAll: "Allow All",
+        nskSub: "ON = Allow 0ms / OFF = BAN",
+        secRegions: "Locked Banned Regions (VDK / NSK only)",
         btnPanic: "PANIC RESET (0ms + Flush)",
         secDelay: "Delay Engine",
         globalTitle: "Enable Global Delay",
@@ -1007,8 +1000,6 @@
       document.getElementById("tNskTitle").textContent = t.nskTitle;
       document.getElementById("tNskSub").textContent = t.nskSub;
       document.getElementById("tSecRegions").textContent = t.secRegions;
-      document.getElementById("btnBanAll").textContent = t.btnBanAll;
-      document.getElementById("btnAllowAll").textContent = t.btnAllowAll;
       document.getElementById("btnPanic").textContent = t.btnPanic;
       document.getElementById("tSecDelay").textContent = t.secDelay;
       document.getElementById("tGlobalTitle").textContent = t.globalTitle;
@@ -1117,22 +1108,21 @@
       nskBadge.className = "ping-badge " + (nskAllowed ? "exempt" : "penalized");
       nskBadge.textContent = nskAllowed ? t.passLbl : banLabel;
 
-      // Region list (entire row clickable)
+      // Locked banned regions list (read-only; only Vladivostok & Novosibirsk are toggleable)
       const tbody = document.getElementById("regionTableBody");
       tbody.innerHTML = REGIONS.map(r => {
         const key = r.name.toLowerCase();
         const isDelayed = r.kind === "city" ? delayedCities.has(key) : delayedCountries.has(key);
         const label = currentLang === "ja" ? r.ja : r.en;
-        const badgeCls = isDelayed ? "penalized" : "exempt";
+        const badgeCls = isDelayed ? "penalized" : "neutral";
         const badgeTxt = isDelayed
           ? (st.global_enabled ? banLabel : "ARMED")
           : t.passLbl;
-        const safeName = r.name.replace(/'/g, "\\'");
         return `
-          <tr class="clickable-row" onclick="toggleRegion('${r.kind}', '${safeName}', ${isDelayed})">
+          <tr>
             <td class="ping-name">${label}<span class="ping-sub">${r.name}</span></td>
             <td class="ping-val">
-              <span class="ping-badge ${badgeCls}">${badgeTxt}</span>
+              <span class="ping-badge ${badgeCls}" style="cursor:default;">${badgeTxt}</span>
             </td>
           </tr>
         `;
