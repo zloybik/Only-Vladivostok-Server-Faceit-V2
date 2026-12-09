@@ -70,15 +70,15 @@ if exist "GeoLite2-City.mmdb" (
     echo NOTE: GeoLite2-City.mmdb not found locally; app will auto-download it on first run.
 )
 
-echo [4/4] Creating release zip archives (v2.0.1-beta)...
+echo [4/4] Creating release zip archives (v2.0.2-beta)...
 if not exist "dist" mkdir "dist"
-if exist "dist\PathfinderRelay-v2.0.1-beta-exe.zip" del /f /q "dist\PathfinderRelay-v2.0.1-beta-exe.zip"
-if exist "dist\PathfinderRelay-v2.0.1-beta-source.zip" del /f /q "dist\PathfinderRelay-v2.0.1-beta-source.zip"
-powershell -NoProfile -Command "Compress-Archive -Path '%OUT_DIR%\*' -DestinationPath 'dist\PathfinderRelay-v2.0.1-beta-exe.zip' -Force"
-powershell -NoProfile -Command "Compress-Archive -Path @('relay_server.py','pc_ctl.py','config.json','ui.html','pathfinder-upper.png','pathfinder.ico','start.bat','README.md','LICENSE') -DestinationPath 'dist\PathfinderRelay-v2.0.1-beta-source.zip' -Force"
+if exist "dist\PathfinderRelay-v2.0.2-beta-exe.zip" del /f /q "dist\PathfinderRelay-v2.0.2-beta-exe.zip"
+if exist "dist\PathfinderRelay-v2.0.2-beta-source.zip" del /f /q "dist\PathfinderRelay-v2.0.2-beta-source.zip"
+powershell -NoProfile -Command "Compress-Archive -Path '%OUT_DIR%\*' -DestinationPath 'dist\PathfinderRelay-v2.0.2-beta-exe.zip' -Force"
+powershell -NoProfile -Command "Compress-Archive -Path @('relay_server.py','pc_ctl.py','config.json','ui.html','pathfinder-upper.png','pathfinder.ico','start.bat','README.md','LICENSE') -DestinationPath 'dist\PathfinderRelay-v2.0.2-beta-source.zip' -Force"
 
 echo.
 echo DONE! Built executable : %OUT_DIR%\PathfinderRelay.exe
-echo EXE release archive    : dist\PathfinderRelay-v2.0.1-beta-exe.zip
-echo Source release archive : dist\PathfinderRelay-v2.0.1-beta-source.zip
+echo EXE release archive    : dist\PathfinderRelay-v2.0.2-beta-exe.zip
+echo Source release archive : dist\PathfinderRelay-v2.0.2-beta-source.zip
 pause

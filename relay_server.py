@@ -30,6 +30,7 @@ import threading
 import time
 import traceback
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+import unicodedata
 from urllib.parse import urlparse
 import webbrowser
 
@@ -122,7 +123,13 @@ def is_private_or_special_ipv4(ip_str: str) -> bool:
     return False
 
 
-APP_VERSION = "2.0.1-beta"
+APP_VERSION = "2.0.2-beta"
+
+
+def _norm_geo_name(name: str) -> str:
+    """Normalize country/city names case-insensitively and strip diacritics (e.g. Turkiye)."""
+    nfkd = unicodedata.normalize("NFKD", str(name).strip())
+    return "".join(ch for ch in nfkd if not unicodedata.combining(ch)).lower()
 
 if getattr(sys, "frozen", False):
     SCRIPT_DIR = os.path.dirname(os.path.abspath(sys.executable))
@@ -1241,7 +1248,7 @@ class PolicyEngine:
             self.delay_direction = direction
 
             self.bypass_cities = {
-                str(c).strip().lower()
+                _norm_geo_name(c)
                 for c in self.config.get("bypass_cities", [])
                 if str(c).strip()
             }
@@ -1251,12 +1258,12 @@ class PolicyEngine:
 
             delayed_cfg = self.config.get("delayed_rules", {})
             self.delayed_countries = {
-                str(c).strip().lower()
+                _norm_geo_name(c)
                 for c in delayed_cfg.get("countries", [])
                 if str(c).strip()
             }
             self.delayed_cities = {
-                str(c).strip().lower()
+                _norm_geo_name(c)
                 for c in delayed_cfg.get("cities", [])
                 if str(c).strip()
             }
@@ -1286,8 +1293,8 @@ class PolicyEngine:
                 if ip_obj in net:
                     return 0, "pass", "BYPASS 0 ms (bypass_ip)"
 
-            city_l = geo.city.strip().lower() if geo else ""
-            country_l = geo.country.strip().lower() if geo else ""
+            city_l = _norm_geo_name(geo.city) if geo else ""
+            country_l = _norm_geo_name(geo.country) if geo else ""
 
             if city_l and city_l in self.bypass_cities:
                 return 0, "pass", f"BYPASS 0 ms (city:{geo.city})"

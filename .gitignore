@@ -15,3 +15,7 @@ geoip_cache.json
 # Browser HAR captures (never commit session cookies/tokens)
 *.har
 www.faceit.com
+
+# Personal local profiles
+config_moscow.json
+start_moscow.bat

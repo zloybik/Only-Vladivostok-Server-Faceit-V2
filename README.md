@@ -7,7 +7,7 @@
   </p>
   <p>
     <img src="https://img.shields.io/badge/status-BETA%20TEST-f59e0b?style=for-the-badge" alt="Beta Status" />
-    <img src="https://img.shields.io/badge/version-v2.0.1--beta-22c55e?style=for-the-badge" alt="Version" />
+    <img src="https://img.shields.io/badge/version-v2.0.2--beta-22c55e?style=for-the-badge" alt="Version" />
     <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-3b82f6?style=for-the-badge" alt="Windows" />
     <img src="https://img.shields.io/badge/UI-JA%20%2F%20EN-111111?style=for-the-badge" alt="JA / EN UI" />
   </p>
@@ -22,8 +22,8 @@
 
 > [!WARNING]
 > **BETA TEST NOTICE / ベータテスト中**
-> This tool is currently in **public beta (`v2.0.1-beta`)**. Features, UI, and GeoIP rules may change between updates. If you find any bugs or routing quirks, please open an Issue!
-> 本ツールは現在 **ベータテスト中（v2.0.1-beta）** です。不具合や気づいた点があれば Issue にてお知らせください。
+> This tool is currently in **public beta (`v2.0.2-beta`)**. Features, UI, and GeoIP rules may change between updates. If you find any bugs or routing quirks, please open an Issue!
+> 本ツールは現在 **ベータテスト中（v2.0.2-beta）** です。不具合や気づいた点があれば Issue にてお知らせください。
 
 ---
 
@@ -33,8 +33,8 @@ Every GitHub Release includes **two packages** — pick whichever you prefer:
 
 | Package | Best For | Requirements | Antivirus Notes |
 |---|---|---|---|
-| **`PathfinderRelay-v2.0.1-beta-exe.zip`** | Quick plug-and-play (double-click `PathfinderRelay.exe`) | Windows 10/11 (Admin UAC) | Unsigned `.exe` may trigger SmartScreen / false positives |
-| **`PathfinderRelay-v2.0.1-beta-source.zip`** | Transparent open-source run (double-click `start.bat`) | Windows 10/11 + Python 3.9+ | **Zero** `.exe` AV false positives; 100% readable source |
+| **`PathfinderRelay-v2.0.2-beta-exe.zip`** | Quick plug-and-play (double-click `PathfinderRelay.exe`) | Windows 10/11 (Admin UAC) | Unsigned `.exe` may trigger SmartScreen / false positives |
+| **`PathfinderRelay-v2.0.2-beta-source.zip`** | Transparent open-source run (double-click `start.bat`) | Windows 10/11 + Python 3.9+ | **Zero** `.exe` AV false positives; 100% readable source |
 
 ---
 
@@ -62,10 +62,10 @@ Every GitHub Release includes **two packages** — pick whichever you prefer:
 
 ### Quick Start
 
-1. **EXE version (`PathfinderRelay-v2.0.1-beta-exe.zip`)**:
+1. **EXE version (`PathfinderRelay-v2.0.2-beta-exe.zip`)**:
    - Extract the zip and run **`PathfinderRelay.exe`** (accept Administrator UAC).
    - The **PATHFINDER Web UI** opens automatically at `http://127.0.0.1:9090/`.
-2. **Source / `start.bat` version (`PathfinderRelay-v2.0.1-beta-source.zip`)**:
+2. **Source / `start.bat` version (`PathfinderRelay-v2.0.2-beta-source.zip`)**:
    - Extract the zip and double-click **`start.bat`**.
    - It automatically requests Admin UAC, installs `pydivert`, `geoip2`, `requests`, downloads `GeoLite2-City.mmdb` if missing, and opens the Web UI.
 
@@ -112,10 +112,10 @@ Run **`build_exe.bat`** — builds a clean `--onedir --noupx --uac-admin` packag
 
 ### クイックスタート
 
-1. **EXE 版（`PathfinderRelay-v2.0.1-beta-exe.zip`）**:
+1. **EXE 版（`PathfinderRelay-v2.0.2-beta-exe.zip`）**:
    - 解凍して **`PathfinderRelay.exe`** を実行します（管理者権限の確認で「はい」）。
    - 自動的にブラウザで **PATHFINDER Web UI**（`http://127.0.0.1:9090/`）が開きます。
-2. **`start.bat`（ソース）版（`PathfinderRelay-v2.0.1-beta-source.zip`）**:
+2. **`start.bat`（ソース）版（`PathfinderRelay-v2.0.2-beta-source.zip`）**:
    - Python 3.9+ が入っていれば **`start.bat`** をダブルクリックするだけです（管理者権限取得・パッケージ導入・`GeoLite2-City.mmdb` 取得・UI 起動まで自動）。
 
 ### 使い方
