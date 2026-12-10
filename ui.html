@@ -368,7 +368,38 @@
       font-weight: 700;
       color: var(--yellow);
       margin-bottom: 6px;
+      font-size: 11px;
+    }
+    .trace-compare {
+      display: flex;
+      justify-content: space-between;
+      gap: 6px;
+      background: #1a1a1a;
+      border: 1px solid #2b2b2b;
+      border-radius: 4px;
+      padding: 5px 7px;
+      margin-bottom: 6px;
+      font-size: 10px;
+      color: #ccc;
+    }
+    .trace-advice {
+      font-family: "Hiragino Sans", "Yu Gothic UI", "Meiryo", Arial, sans-serif;
+      background: #171717;
+      border-left: 2px solid var(--yellow);
+      padding: 6px 8px;
+      margin-bottom: 7px;
+      color: #d4d4d8;
       font-size: 10.5px;
+      line-height: 1.45;
+    }
+    .trace-advice.good { border-left-color: var(--green); }
+    .trace-advice.bad { border-left-color: var(--red); }
+    .trace-footer {
+      display: flex;
+      gap: 6px;
+      margin-top: 8px;
+      padding-top: 6px;
+      border-top: 1px solid #242424;
     }
     .trace-row {
       display: flex;
@@ -737,7 +768,13 @@
     </div>
     <div id="traceBox" class="trace-box">
       <div id="traceSummary" class="trace-summary"></div>
+      <div id="traceCompare" class="trace-compare"></div>
+      <div id="traceAdvice" class="trace-advice"></div>
       <div id="traceHops"></div>
+      <div class="trace-footer">
+        <button type="button" id="btnCopyIsp" class="btn btn-sm" style="flex:1;" onclick="copyIspReport()">プロバイダ報告文コピー</button>
+        <button type="button" class="btn btn-sm" onclick="closeTraceBox()">×</button>
+      </div>
     </div>
 
     <!-- Tabs -->
@@ -1022,7 +1059,8 @@
         vvoNormal: "通常ルート",
         vvoDetour: "迂回ルート -> ExitLag推奨",
         vvoTimeout: "応答なし (ICMPブロック)",
-        vvoChecking: "経路チェック中..."
+        vvoChecking: "経路チェック中...",
+        btnCopyIsp: "プロバイダ問い合わせ文をコピー"
       },
       en: {
         tabServers: "Servers",
@@ -1077,7 +1115,8 @@
         vvoNormal: "Normal Route",
         vvoDetour: "Detour -> Use ExitLag",
         vvoTimeout: "No ICMP reply",
-        vvoChecking: "Checking route..."
+        vvoChecking: "Checking route...",
+        btnCopyIsp: "Copy ISP Support Report"
       }
     };
 
@@ -1137,6 +1176,7 @@
       document.getElementById("tBtnClearWg").textContent = t.btnClearWg;
       document.getElementById("tAutoSafeTitle").textContent = t.autoSafeTitle;
       document.getElementById("tAutoSafeSub").textContent = t.autoSafeSub;
+      document.getElementById("btnCopyIsp").textContent = t.btnCopyIsp;
       if (latestStatus) render(latestStatus);
     }
 
@@ -1212,10 +1252,48 @@
       tBtn.textContent = vp.trace_running ? "..." : "Trace";
       const tBox = document.getElementById("traceBox");
       const hops = vp.trace_hops || [];
+      const det = vp.trace_details || {};
       if (vp.trace_running || hops.length > 0 || vp.trace_summary) {
         if (window._tracePanelOpen) {
           tBox.classList.add("open");
           document.getElementById("traceSummary").textContent = vp.trace_summary || "Tracing...";
+
+          const mainP = vp.ping_ms != null ? `${vp.ping_ms}ms` : "--";
+          const compP = vp.compare_ping_ms != null ? `${vp.compare_ping_ms}ms` : "--";
+          document.getElementById("traceCompare").innerHTML =
+            `<span>Main (${vp.target_ip || "5.101.218.35"}): <b>${mainP}</b></span>` +
+            `<span>Alt (${vp.compare_ip || "5.101.218.160"}): <b>${compP}</b></span>`;
+
+          const advEl = document.getElementById("traceAdvice");
+          if (vp.trace_running) {
+            advEl.className = "trace-advice";
+            advEl.textContent = currentLang === "ja"
+              ? "各経由地（ホップ）の地域と遅延を計測中..."
+              : "Analyzing each hop location and latency jump...";
+          } else {
+            const dc = det.diagnosis_code || "normal";
+            const countries = (det.detour_countries || []).join(", ");
+            const jumpTxt = det.max_jump_ms >= 60
+              ? `Hop #${det.max_jump_hop} (${det.max_jump_ip}) +${det.max_jump_ms}ms`
+              : "";
+            if (dc === "direct") {
+              advEl.className = "trace-advice good";
+              advEl.textContent = currentLang === "ja"
+                ? "直通ルートで接続されています！ExitLag やプロバイダへの連絡は不要です。"
+                : "Direct low-latency route detected! No ExitLag or ISP ticket needed.";
+            } else if (dc === "detour" || dc === "high_jump") {
+              advEl.className = "trace-advice bad";
+              advEl.textContent = currentLang === "ja"
+                ? `原因: ${countries ? countries + " 経由の遠回り" : "中継地点での大幅遅延"}${jumpTxt ? " (" + jumpTxt + ")" : ""}。対策: (1) FACEIT に ExitLag（RU Khabarovsk / Vladivostok）を適用する、または (2) 下のボタンからプロバイダ向け報告文をコピーして経路改善を相談してください。`
+                : `Cause: ${countries ? "Traffic detours via " + countries : "Large mid-route latency spike"}${jumpTxt ? " (" + jumpTxt + ")" : ""}. Fix: (1) Route FACEIT via ExitLag (RU Khabarovsk / Vladivostok), or (2) copy the ISP report below and ask your ISP to check peering to 5.101.218.0/24.`;
+            } else {
+              advEl.className = "trace-advice";
+              advEl.textContent = currentLang === "ja"
+                ? "通常のルートです。さらに下げたい場合は下の報告文または ExitLag を試してください。"
+                : "Standard route. If latency feels high, try ExitLag or send the report below to your ISP.";
+            }
+          }
+
           document.getElementById("traceHops").innerHTML = hops.map(h => {
             const rttStr = h.rtt_ms != null ? `${h.rtt_ms}ms` : "*";
             const rttColor = h.rtt_ms != null && h.rtt_ms >= 120 ? "color:var(--red);" : "";
@@ -1398,6 +1476,58 @@
         document.getElementById("statusDot").className = "status-dot err";
         document.getElementById("statusText").textContent = tr().statusErr;
       }
+    }
+
+    function closeTraceBox() {
+      window._tracePanelOpen = false;
+      document.getElementById("traceBox").classList.remove("open");
+    }
+
+    async function copyIspReport() {
+      const vp = latestStatus?.vvo_probe || {};
+      const hops = vp.trace_hops || [];
+      const det = vp.trace_details || {};
+      const hopLines = hops.map(h =>
+        `  ${String(h.hop).padStart(2, " ")}. ${String(h.ip).padEnd(15, " ")} | ${h.rtt_ms != null ? h.rtt_ms + "ms" : "*"} | ${h.location}`
+      ).join("\n");
+      const mainP = vp.ping_ms != null ? `${vp.ping_ms}ms` : "N/A";
+      const compP = vp.compare_ping_ms != null ? `${vp.compare_ping_ms}ms` : "N/A";
+
+      let report = "";
+      if (currentLang === "ja") {
+        report =
+          "【通信経路（ルーティング）のご相談】\n" +
+          "お世話になっております。ロシア・ウラジオストク宛て（5.101.218.0/24）の通信経路について確認をお願いしたくご連絡いたしました。\n\n" +
+          "本来、日本からウラジオストク間は直通経路であれば20〜45ms程度ですが、現在海外経由の迂回ルートとなっており大幅に遅延しています。\n" +
+          `・対象IP (Main): ${vp.target_ip || "5.101.218.35"} (Ping: ${mainP})\n` +
+          `・比較IP (Alt) : ${vp.compare_ip || "5.101.218.160"} (Ping: ${compP})\n` +
+          (det.max_jump_ms ? `・最大遅延発生箇所: Hop #${det.max_jump_hop} (${det.max_jump_ip}) +${det.max_jump_ms}ms\n` : "") +
+          "\n【tracert 結果】\n" +
+          (hopLines || "(no hops)") + "\n\n" +
+          "5.101.218.0/24 向けのBGP経路・ピアリング状況をご確認いただけますでしょうか。よろしくお願いいたします。";
+      } else {
+        report =
+          "[ISP Routing / Peering Inquiry]\n" +
+          "Hello, I am experiencing suboptimal international routing (detour) to Vladivostok, Russia (subnet 5.101.218.0/24).\n\n" +
+          `Target IP (Main): ${vp.target_ip || "5.101.218.35"} (Ping: ${mainP})\n` +
+          `Compare IP (Alt): ${vp.compare_ip || "5.101.218.160"} (Ping: ${compP})\n` +
+          (det.max_jump_ms ? `Largest RTT jump: Hop #${det.max_jump_hop} (${det.max_jump_ip}) +${det.max_jump_ms}ms\n` : "") +
+          "\n[Traceroute Output]\n" +
+          (hopLines || "(no hops)") + "\n\n" +
+          "Could you please check the BGP routing / peering path toward 5.101.218.0/24? Thank you.";
+      }
+
+      try {
+        await navigator.clipboard.writeText(report);
+      } catch (e) {
+        const ta = document.createElement("textarea");
+        ta.value = report;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+      }
+      showToast(currentLang === "ja" ? "プロバイダ報告文をコピーしました！" : "Copied ISP support report!");
     }
 
     async function traceVvoNow() {
