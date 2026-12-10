@@ -42,7 +42,7 @@ if errorlevel 1 (
     pause
     exit /b 1
 )
-"%PY_EXE%" -c "import json; json.load(open('config.json', encoding='utf-8'))"
+"%PY_EXE%" -m json.tool config.json >nul
 if errorlevel 1 (
     echo [ERROR] config.json is not valid JSON! Aborting release.
     pause
@@ -51,20 +51,23 @@ if errorlevel 1 (
 echo       OK: relay_server.py, pc_ctl.py, config.json are valid.
 echo.
 
-:: Read current APP_VERSION from relay_server.py
+:: Read current APP_VERSION from relay_server.py without parentheses inside FOR
 set "APP_VER="
-for /f "usebackq delims=" %%V in (`"%PY_EXE%" -c "import re; m=re.search(r'APP_VERSION\s*=\s*\"([^\"]+)\"', open('relay_server.py', encoding='utf-8').read()); print(m.group(1) if m else '')"`) do set "APP_VER=%%V"
-
+for /f "tokens=2 delims==" %%V in ('findstr /b "APP_VERSION" relay_server.py') do set "APP_VER=%%V"
+if defined APP_VER (
+    set "APP_VER=!APP_VER: =!"
+    set "APP_VER=!APP_VER:"=!"
+)
 if not defined APP_VER set "APP_VER=2.0.3-beta"
-set "DEFAULT_TAG=v%APP_VER%"
+set "DEFAULT_TAG=v!APP_VER!"
 
-echo Current APP_VERSION in code: %APP_VER%
+echo Current APP_VERSION in code: !APP_VER!
 set "REL_TAG="
-set /p "REL_TAG=Release tag to publish [Enter = %DEFAULT_TAG%]: "
-if not defined REL_TAG set "REL_TAG=%DEFAULT_TAG%"
+set /p "REL_TAG=Release tag to publish [Enter = !DEFAULT_TAG!]: "
+if not defined REL_TAG set "REL_TAG=!DEFAULT_TAG!"
 
 :: Ensure tag starts with v
-if /i not "%REL_TAG:~0,1%"=="v" set "REL_TAG=v%REL_TAG%"
+if /i not "!REL_TAG:~0,1!"=="v" set "REL_TAG=v!REL_TAG!"
 
 echo.
 echo [2/4] Checking git status...
@@ -79,13 +82,10 @@ if defined HAS_CHANGES (
     set /p "DO_COMMIT=Uncommitted changes detected. Commit all tracked changes now? [Y/n]: "
     if /i not "!DO_COMMIT!"=="n" (
         set "COMMIT_MSG="
-        set /p "COMMIT_MSG=Commit message [Enter = Release %REL_TAG%]: "
-        if not defined COMMIT_MSG set "COMMIT_MSG=Release %REL_TAG%"
+        set /p "COMMIT_MSG=Commit message [Enter = Release !REL_TAG!]: "
+        if not defined COMMIT_MSG set "COMMIT_MSG=Release !REL_TAG!"
         "%GIT_EXE%" add -u
         "%GIT_EXE%" commit -m "!COMMIT_MSG!"
-        if errorlevel 1 (
-            echo [WARN] Nothing committed or commit failed. Continuing...
-        )
     )
 )
 
@@ -99,34 +99,34 @@ if errorlevel 1 (
 )
 
 echo.
-echo [4/4] Creating and pushing tag %REL_TAG%...
-"%GIT_EXE%" rev-parse -q --verify "refs/tags/%REL_TAG%" >nul 2>&1
+echo [4/4] Creating and pushing tag !REL_TAG!...
+"%GIT_EXE%" rev-parse -q --verify "refs/tags/!REL_TAG!" >nul 2>&1
 if %errorlevel%==0 (
-    echo [WARN] Tag %REL_TAG% already exists locally.
+    echo [WARN] Tag !REL_TAG! already exists locally.
     set "FORCE_TAG="
-    set /p "FORCE_TAG=Force-move tag %REL_TAG% to current HEAD and re-run release? [y/N]: "
+    set /p "FORCE_TAG=Force-move tag !REL_TAG! to current HEAD and re-run release? [y/N]: "
     if /i "!FORCE_TAG!"=="y" (
-        "%GIT_EXE%" tag -f "%REL_TAG%"
-        "%GIT_EXE%" push -f origin "%REL_TAG%"
+        "%GIT_EXE%" tag -f "!REL_TAG!"
+        "%GIT_EXE%" push -f origin "!REL_TAG!"
     ) else (
         echo Aborted by user.
         pause
         exit /b 0
     )
 ) else (
-    "%GIT_EXE%" tag "%REL_TAG%"
-    "%GIT_EXE%" push origin "%REL_TAG%"
+    "%GIT_EXE%" tag "!REL_TAG!"
+    "%GIT_EXE%" push origin "!REL_TAG!"
 )
 
 if errorlevel 1 (
-    echo [ERROR] Failed to push tag %REL_TAG%.
+    echo [ERROR] Failed to push tag !REL_TAG!.
     pause
     exit /b 1
 )
 
 echo.
 echo ========================================================
-echo   DONE! Tag %REL_TAG% pushed to GitHub.
+echo   DONE! Tag !REL_TAG! pushed to GitHub.
 echo   GitHub Actions is now building the EXE + Source ZIPs.
 echo.
 echo   Actions : https://github.com/zloybik/Only-Vladivostok-Server-Faceit-V2/actions
@@ -135,7 +135,7 @@ echo ========================================================
 echo.
 set "OPEN_WEB="
 set /p "OPEN_WEB=Open GitHub Actions page in browser? [Y/n]: "
-if /i not "%OPEN_WEB%"=="n" (
+if /i not "!OPEN_WEB!"=="n" (
     start "" "https://github.com/zloybik/Only-Vladivostok-Server-Faceit-V2/actions"
 )
 pause

@@ -86,7 +86,7 @@ jobs:
           tag_name: ${{ steps.meta.outputs.tag }}
           name: PATHFINDER ${{ steps.meta.outputs.tag }}
           prerelease: ${{ steps.meta.outputs.prerelease }}
-          generate_release_notes: true
+          body_path: RELEASE_NOTES.md
           files: |
             dist/PathfinderRelay-${{ steps.meta.outputs.tag }}-exe.zip
             dist/PathfinderRelay-${{ steps.meta.outputs.tag }}-source.zip
