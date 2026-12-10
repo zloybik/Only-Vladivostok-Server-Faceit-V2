@@ -39,7 +39,7 @@ echo Using Python: %PY_CMD%
 
 %PY_CMD% -c "import pydivert, geoip2, requests" >nul 2>&1
 if errorlevel 1 (
-    echo Installing required packages (pydivert, geoip2, requests)...
+    echo Installing required packages: pydivert, geoip2, requests...
     %PY_CMD% -m pip install pydivert geoip2 requests
     if errorlevel 1 (
         echo ERROR: Failed to install dependencies.
