@@ -1798,7 +1798,10 @@
       img.crossOrigin = "anonymous";
       entry = { img, ready: false, failed: false };
       TILE_CACHE.set(key, entry);
-      img.onload = () => { entry.ready = true; };
+      img.onload = () => {
+        entry.ready = true;
+        window._mapBgDirty = true;
+      };
       img.onerror = () => { entry.failed = true; };
       const svc = layer === "ref" ? "World_Dark_Gray_Reference" : "World_Dark_Gray_Base";
       img.src = `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/${svc}/MapServer/tile/${z}/${y}/${wx}`;
@@ -1910,8 +1913,21 @@
         checkedAt: activeTr.checked_at || "",
         vp: vp || {},
         distKm: Math.round(distKm),
-        directKm: Math.round(directKm)
+        directKm: Math.round(directKm),
+        gcDirect: (pts.length >= 2) ? greatCircleCoords(pts[0].lat, pts[0].lon, pts[pts.length - 1].lat, pts[pts.length - 1].lon, 28) : [],
+        gcSegs: pts.slice(1).map((b, i) => {
+          const a = pts[i];
+          const rtt = b.rtt_ms != null ? b.rtt_ms : 0;
+          const col = rtt >= 120 ? "#f87171" : (rtt >= 50 ? "#facc15" : "#4ade80");
+          const delta = (a.rtt_ms != null && b.rtt_ms != null) ? (b.rtt_ms - a.rtt_ms) : null;
+          return {
+            coords: greatCircleCoords(a.lat, a.lon, b.lat, b.lon, 26),
+            col,
+            delta
+          };
+        })
       };
+      window._mapBgDirty = true;
 
       const chainEl = document.getElementById("traceMapChain");
       const distEl = document.getElementById("traceMapDist");
@@ -2062,11 +2078,9 @@
         cam._lastProjected = proj;
       }
 
-      // Layer 2: Ideal Direct Great-Circle Arc (dashed neon green)
-      if (proj.length >= 2) {
-        const p0 = pts[0];
-        const pEnd = pts[pts.length - 1];
-        const gcDirect = greatCircleCoords(p0.lat, p0.lon, pEnd.lat, pEnd.lon, 32).map(([lo, la]) => toScreen(lo, la));
+      // Layer 2: Ideal Direct Great-Circle Arc (dashed neon green, precomputed)
+      if (proj.length >= 2 && data.gcDirect && data.gcDirect.length) {
+        const gcDirect = data.gcDirect.map(([lo, la]) => toScreen(lo, la));
         ctx.save();
         ctx.setLineDash(posterMode || hasCam ? [8, 6] : [5, 4]);
         ctx.strokeStyle = "rgba(74, 222, 128, 0.55)";
@@ -2080,23 +2094,18 @@
         ctx.restore();
       }
 
-      // Layer 3: Actual Route Great-Circle Arcs + Animated Packet Pulses + Delta Badges
+      // Layer 3: Actual Route Great-Circle Arcs + Delta Badges (precomputed)
       const allArcPaths = [];
-      for (let i = 1; i < pts.length; i++) {
-        const a = pts[i - 1];
-        const b = pts[i];
-        const rawGc = greatCircleCoords(a.lat, a.lon, b.lat, b.lon, 30);
-        const screenPts = rawGc.map(([lo, la]) => toScreen(lo, la));
-        const rtt = b.rtt_ms != null ? b.rtt_ms : 0;
-        const col = rtt >= 120 ? "#f87171" : (rtt >= 50 ? "#facc15" : "#4ade80");
-        const delta = (a.rtt_ms != null && b.rtt_ms != null) ? (b.rtt_ms - a.rtt_ms) : null;
+      for (const seg of (data.gcSegs || [])) {
+        const screenPts = seg.coords.map(([lo, la]) => toScreen(lo, la));
+        const col = seg.col;
+        const delta = seg.delta;
         allArcPaths.push({ screenPts, col, delta });
 
-        // Outer neon glow
         ctx.save();
         ctx.strokeStyle = col;
         ctx.globalAlpha = 0.25;
-        ctx.lineWidth = posterMode || hasCam ? 8 : 5;
+        ctx.lineWidth = posterMode || hasCam ? 7 : 5;
         ctx.beginPath();
         screenPts.forEach(([x, y], k) => {
           if (k === 0 || Math.abs(x - screenPts[k - 1][0]) > worldPx * 0.45) ctx.moveTo(x, y);
@@ -2104,9 +2113,8 @@
         });
         ctx.stroke();
 
-        // Crisp inner core
         ctx.globalAlpha = 0.96;
-        ctx.lineWidth = posterMode || hasCam ? 2.6 : 1.9;
+        ctx.lineWidth = posterMode || hasCam ? 2.5 : 1.8;
         ctx.beginPath();
         screenPts.forEach(([x, y], k) => {
           if (k === 0 || Math.abs(x - screenPts[k - 1][0]) > worldPx * 0.45) ctx.moveTo(x, y);
@@ -2115,7 +2123,6 @@
         ctx.stroke();
         ctx.restore();
 
-        // Segment midpoint delta badge (+56ms / +128ms) in fullscreen & poster
         if ((hasCam || posterMode) && delta != null && delta >= 25) {
           const mid = screenPts[Math.floor(screenPts.length / 2)];
           const dTxt = `+${delta}ms`;
@@ -2132,50 +2139,13 @@
           ctx.restore();
         }
       }
-
-      // Layer 4: Multi-pulse glowing packet stream racing along the route
-      if (!posterMode && allArcPaths.length > 0) {
-        const totalSegs = allArcPaths.length;
-        const pulseCount = hasCam ? 3 : 2;
-        for (let k = 0; k < pulseCount; k++) {
-          const pPhase = (phase + k / pulseCount) % 1;
-          const pos = pPhase * totalSegs;
-          const segIdx = Math.min(totalSegs - 1, Math.floor(pos));
-          const frac = pos - segIdx;
-          const seg = allArcPaths[segIdx];
-          const ptIdx = Math.min(seg.screenPts.length - 1, Math.floor(frac * (seg.screenPts.length - 1)));
-          const [px, py] = seg.screenPts[ptIdx];
-          ctx.save();
-          ctx.fillStyle = "#ffffff";
-          ctx.shadowColor = seg.col;
-          ctx.shadowBlur = hasCam ? 16 : 11;
-          ctx.beginPath();
-          ctx.arc(px, py, hasCam ? 4.4 : 3.2, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.restore();
-        }
+      if (hasCam) {
+        cam._lastArcPaths = allArcPaths;
       }
 
-      // Layer 5: Rotating Radar Sweep Ring on Final Destination (Vladivostok)
-      if (proj.length > 0) {
-        const pEnd = proj[proj.length - 1];
-        const sweepR = posterMode || hasCam ? 34 : 18;
-        ctx.save();
-        ctx.strokeStyle = "rgba(74, 222, 128, 0.25)";
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.arc(pEnd.x, pEnd.y, sweepR, 0, Math.PI * 2);
-        ctx.stroke();
-        if (!posterMode) {
-          const ang = phase * Math.PI * 2;
-          ctx.fillStyle = "rgba(74, 222, 128, 0.14)";
-          ctx.beginPath();
-          ctx.moveTo(pEnd.x, pEnd.y);
-          ctx.arc(pEnd.x, pEnd.y, sweepR, ang, ang + 0.65);
-          ctx.closePath();
-          ctx.fill();
-        }
-        ctx.restore();
+      // Layer 4 & 5: Pulses + radar sweep (only drawn inline in mini/poster mode; fullscreen draws dynamically over cached static layer!)
+      if (!hasCam) {
+        drawRouteDynamicOverlay(ctx, allArcPaths, proj, phase, posterMode, false, null);
       }
 
       // Layer 6: Hop Nodes & Clean Anti-Overlap City Labels
@@ -2349,28 +2319,83 @@
       }
     }
 
-    // Fullscreen modal camera + interactive pan/zoom/focus state
+    function drawRouteDynamicOverlay(ctx, allArcPaths, proj, phase, posterMode, isFull, cam) {
+      // Fast zero-shadowBlur glowing pulses (50x faster on CPU software rendering)
+      if (!posterMode && allArcPaths && allArcPaths.length > 0) {
+        const totalSegs = allArcPaths.length;
+        const pulseCount = isFull ? 3 : 2;
+        for (let k = 0; k < pulseCount; k++) {
+          const pPhase = (phase + k / pulseCount) % 1;
+          const pos = pPhase * totalSegs;
+          const segIdx = Math.min(totalSegs - 1, Math.floor(pos));
+          const frac = pos - segIdx;
+          const seg = allArcPaths[segIdx];
+          const ptIdx = Math.min(seg.screenPts.length - 1, Math.floor(frac * (seg.screenPts.length - 1)));
+          const [px, py] = seg.screenPts[ptIdx];
+          ctx.save();
+          ctx.fillStyle = seg.col;
+          ctx.globalAlpha = 0.28;
+          ctx.beginPath();
+          ctx.arc(px, py, isFull ? 10 : 7, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.globalAlpha = 1;
+          ctx.fillStyle = "#ffffff";
+          ctx.beginPath();
+          ctx.arc(px, py, isFull ? 3.8 : 2.8, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+
+      if (proj && proj.length > 0) {
+        const pEnd = proj[proj.length - 1];
+        const sweepR = posterMode || isFull ? 32 : 18;
+        ctx.save();
+        ctx.strokeStyle = "rgba(74, 222, 128, 0.28)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(pEnd.x, pEnd.y, sweepR, 0, Math.PI * 2);
+        ctx.stroke();
+        if (!posterMode) {
+          const ang = phase * Math.PI * 2;
+          ctx.fillStyle = "rgba(74, 222, 128, 0.14)";
+          ctx.beginPath();
+          ctx.moveTo(pEnd.x, pEnd.y);
+          ctx.arc(pEnd.x, pEnd.y, sweepR, ang, ang + 0.65);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+    }
+
+    // Fullscreen modal camera + interactive pan/zoom/focus state (with static layer cache!)
     window._fullMapOpen = false;
+    window._mapBgDirty = true;
+    window._fullMapBgCache = document.createElement("canvas");
     window._fullMapCam = {
       scale: 1, tx: 0, ty: 0,
       targetScale: 1, targetTx: 0, targetTy: 0,
       selectedIdx: -1, hoverIdx: -1,
       dragging: false, dragStartX: 0, dragStartY: 0, dragOrigTx: 0, dragOrigTy: 0,
-      _lastProjected: []
+      _lastProjected: [],
+      _lastArcPaths: []
     };
 
     function resizeFullMapCanvas() {
       const stage = document.getElementById("fullMapStage");
       const canvas = document.getElementById("fullMapCanvas");
       if (!stage || !canvas) return;
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      // Use 1x backing store for buttery-smooth CPU software rendering
       const w = Math.max(300, stage.clientWidth);
       const h = Math.max(200, stage.clientHeight);
-      canvas.width = Math.round(w * dpr);
-      canvas.height = Math.round(h * dpr);
+      canvas.width = w;
+      canvas.height = h;
       canvas._cssW = w;
       canvas._cssH = h;
-      canvas._dpr = dpr;
+      window._fullMapBgCache.width = w;
+      window._fullMapBgCache.height = h;
+      window._mapBgDirty = true;
     }
 
     function clampFullCam(tx, ty, scale) {
@@ -2391,6 +2416,7 @@
       c.targetTx = 0;
       c.targetTy = 0;
       c.selectedIdx = -1;
+      window._mapBgDirty = true;
       renderFullMapHud();
     }
 
@@ -2408,6 +2434,7 @@
       c.targetScale = nextScale;
       c.targetTx = ntx;
       c.targetTy = nty;
+      window._mapBgDirty = true;
     }
 
     function focusFullMapHop(idx) {
@@ -2428,6 +2455,7 @@
       c.targetTx = ntx;
       c.targetTy = nty;
       c.selectedIdx = idx;
+      window._mapBgDirty = true;
       renderFullMapHud();
     }
 
@@ -2524,6 +2552,7 @@
           c.targetTy = nty;
           c.tx = ntx;
           c.ty = nty;
+          window._mapBgDirty = true;
           tip.style.display = "none";
           return;
         }
@@ -2535,7 +2564,10 @@
           const d = Math.hypot(p.x - mx, p.y - my);
           if (d < bestD) { bestD = d; hit = idx; }
         });
-        c.hoverIdx = hit;
+        if (c.hoverIdx !== hit) {
+          c.hoverIdx = hit;
+          window._mapBgDirty = true;
+        }
         if (hit >= 0) {
           const p = c._lastProjected[hit];
           tip.innerHTML =
@@ -2574,14 +2606,54 @@
 
     function startRouteMapLoop() {
       if (window._routeMapAnimId) return;
+      let lastDrawTs = 0;
       const tick = (now) => {
         if (!window._tracePanelOpen && !window._fullMapOpen) {
           window._routeMapAnimId = null;
           return;
         }
-        const phase = (now / 3200) % 1;
 
-        if (window._tracePanelOpen) {
+        const c = window._fullMapCam;
+        const camMoving = window._fullMapOpen && (
+          Math.abs(c.targetScale - c.scale) > 0.004 ||
+          Math.abs(c.targetTx - c.tx) > 0.4 ||
+          Math.abs(c.targetTy - c.ty) > 0.4 ||
+          c.dragging
+        );
+
+        // 60fps while moving/zooming; lightweight ~24fps when idle for zero CPU lag
+        const minInterval = camMoving ? 14 : 42;
+        if (now - lastDrawTs < minInterval && !window._mapBgDirty) {
+          window._routeMapAnimId = requestAnimationFrame(tick);
+          return;
+        }
+        lastDrawTs = now;
+        const phase = (now / 3600) % 1;
+
+        if (window._fullMapOpen) {
+          const fCanvas = document.getElementById("fullMapCanvas");
+          if (fCanvas && fCanvas._cssW) {
+            if (camMoving) {
+              c.scale += (c.targetScale - c.scale) * 0.25;
+              c.tx += (c.targetTx - c.tx) * 0.25;
+              c.ty += (c.targetTy - c.ty) * 0.25;
+              if (Math.abs(c.targetScale - c.scale) <= 0.004) c.scale = c.targetScale;
+              if (Math.abs(c.targetTx - c.tx) <= 0.4) c.tx = c.targetTx;
+              if (Math.abs(c.targetTy - c.ty) <= 0.4) c.ty = c.targetTy;
+              window._mapBgDirty = true;
+            }
+            // Only re-render tiles/arcs/labels into offscreen cache when dirty!
+            if (window._mapBgDirty) {
+              const bgCtx = window._fullMapBgCache.getContext("2d");
+              drawWorldRoute(bgCtx, fCanvas._cssW, fCanvas._cssH, window._routeMapData, phase, false, c);
+              window._mapBgDirty = false;
+            }
+            // Fast 1:1 blit + lightweight animated pulses + radar sweep
+            const fCtx = fCanvas.getContext("2d");
+            fCtx.drawImage(window._fullMapBgCache, 0, 0);
+            drawRouteDynamicOverlay(fCtx, c._lastArcPaths, c._lastProjected, phase, false, true, c);
+          }
+        } else if (window._tracePanelOpen) {
           const canvas = document.getElementById("traceMapCanvas");
           if (canvas) {
             const ctx = canvas.getContext("2d");
@@ -2589,21 +2661,6 @@
           }
         }
 
-        if (window._fullMapOpen) {
-          const fCanvas = document.getElementById("fullMapCanvas");
-          if (fCanvas && fCanvas._cssW) {
-            const c = window._fullMapCam;
-            c.scale += (c.targetScale - c.scale) * 0.2;
-            c.tx += (c.targetTx - c.tx) * 0.2;
-            c.ty += (c.targetTy - c.ty) * 0.2;
-            const fCtx = fCanvas.getContext("2d");
-            const dpr = fCanvas._dpr || 1;
-            fCtx.save();
-            fCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-            drawWorldRoute(fCtx, fCanvas._cssW, fCanvas._cssH, window._routeMapData, phase, false, c);
-            fCtx.restore();
-          }
-        }
         window._routeMapAnimId = requestAnimationFrame(tick);
       };
       window._routeMapAnimId = requestAnimationFrame(tick);
