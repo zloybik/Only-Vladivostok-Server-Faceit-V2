@@ -2227,6 +2227,84 @@ class UpdateChecker:
             return dict(self._state)
 
 
+# IATA / backbone POP codes in reverse-DNS router names (fixes GeoIP HQ mismatches like he.net -> Omaha)
+_RDNS_POP_MAP: Dict[str, Tuple[str, str, float, float]] = {
+    "sto": ("Sweden", "Stockholm", 59.3293, 18.0686),
+    "arn": ("Sweden", "Stockholm", 59.3293, 18.0686),
+    "fra": ("Germany", "Frankfurt", 50.1109, 8.6821),
+    "ams": ("The Netherlands", "Amsterdam", 52.3676, 4.9041),
+    "lon": ("United Kingdom", "London", 51.5074, -0.1278),
+    "lhr": ("United Kingdom", "London", 51.5074, -0.1278),
+    "hel": ("Finland", "Helsinki", 60.1695, 24.9354),
+    "waw": ("Poland", "Warsaw", 52.2297, 21.0122),
+    "par": ("France", "Paris", 48.8566, 2.3522),
+    "cdg": ("France", "Paris", 48.8566, 2.3522),
+    "prg": ("Czechia", "Prague", 50.0755, 14.4378),
+    "vie": ("Austria", "Vienna", 48.2082, 16.3738),
+    "mad": ("Spain", "Madrid", 40.4168, -3.7038),
+    "mil": ("Italy", "Milan", 45.4642, 9.1900),
+    "zrh": ("Switzerland", "Zurich", 47.3769, 8.5417),
+    "cph": ("Denmark", "Copenhagen", 55.6761, 12.5683),
+    "osl": ("Norway", "Oslo", 59.9139, 10.7522),
+    "ist": ("Turkey", "Istanbul", 41.0082, 28.9784),
+    "buc": ("Romania", "Bucharest", 44.4268, 26.1025),
+    "otp": ("Romania", "Bucharest", 44.4268, 26.1025),
+    "mow": ("Russia", "Moscow", 55.7558, 37.6173),
+    "msk": ("Russia", "Moscow", 55.7558, 37.6173),
+    "led": ("Russia", "Saint Petersburg", 59.9343, 30.3351),
+    "spb": ("Russia", "Saint Petersburg", 59.9343, 30.3351),
+    "ovb": ("Russia", "Novosibirsk", 55.0411, 82.9344),
+    "nsk": ("Russia", "Novosibirsk", 55.0411, 82.9344),
+    "svx": ("Russia", "Yekaterinburg", 56.8389, 60.6057),
+    "ekb": ("Russia", "Yekaterinburg", 56.8389, 60.6057),
+    "khv": ("Russia", "Khabarovsk", 48.4827, 135.0838),
+    "vvo": ("Russia", "Vladivostok", 43.1155, 131.8855),
+    "ala": ("Kazakhstan", "Almaty", 43.2220, 76.8512),
+    "nqz": ("Kazakhstan", "Astana", 51.1694, 71.4491),
+    "tse": ("Kazakhstan", "Astana", 51.1694, 71.4491),
+    "gyd": ("Azerbaijan", "Baku", 40.4093, 49.8671),
+    "bak": ("Azerbaijan", "Baku", 40.4093, 49.8671),
+    "tyo": ("Japan", "Tokyo", 35.6762, 139.6503),
+    "nrt": ("Japan", "Tokyo", 35.6762, 139.6503),
+    "hnd": ("Japan", "Tokyo", 35.6762, 139.6503),
+    "osa": ("Japan", "Osaka", 34.6937, 135.5023),
+    "kix": ("Japan", "Osaka", 34.6937, 135.5023),
+    "sel": ("South Korea", "Seoul", 37.5665, 126.9780),
+    "icn": ("South Korea", "Seoul", 37.5665, 126.9780),
+    "hkg": ("Hong Kong", "Hong Kong", 22.3193, 114.1694),
+    "sin": ("Singapore", "Singapore", 1.3521, 103.8198),
+    "tpe": ("Taiwan", "Taipei", 25.0330, 121.5654),
+    "syd": ("Australia", "Sydney", -33.8688, 151.2093),
+    "lax": ("United States", "Los Angeles", 34.0522, -118.2437),
+    "sjc": ("United States", "San Jose", 37.3382, -121.8863),
+    "sfo": ("United States", "San Francisco", 37.7749, -122.4194),
+    "fmt": ("United States", "Fremont", 37.5485, -121.9886),
+    "sea": ("United States", "Seattle", 47.6062, -122.3321),
+    "nyc": ("United States", "New York", 40.7128, -74.0060),
+    "jfk": ("United States", "New York", 40.7128, -74.0060),
+    "ewr": ("United States", "Newark", 40.7357, -74.1724),
+    "chi": ("United States", "Chicago", 41.8781, -87.6298),
+    "ord": ("United States", "Chicago", 41.8781, -87.6298),
+    "iad": ("United States", "Ashburn", 39.0438, -77.4874),
+    "ash": ("United States", "Ashburn", 39.0438, -77.4874),
+    "dfw": ("United States", "Dallas", 32.7767, -96.7970),
+}
+
+
+def _parse_rdns_pop(hostname: str) -> Optional[Tuple[str, str, float, float]]:
+    """Extract real physical router POP from PTR hostname (e.g. be6.core1.sto1.he.net -> Stockholm)."""
+    host = str(hostname or "").strip().lower()
+    if not host:
+        return None
+    for part in re.split(r"[.\-]", host):
+        m = re.match(r"^([a-z]{3})\d*$", part)
+        if m:
+            code = m.group(1)
+            if code in _RDNS_POP_MAP:
+                return _RDNS_POP_MAP[code]
+    return None
+
+
 class VladivostokProbe:
     """Background ICMP ping + on-demand dual GeoIP tracert diagnostic & ISP report builder."""
 
@@ -2357,10 +2435,10 @@ class VladivostokProbe:
             )
             assert proc.stdout is not None
             prev_rtt: Optional[int] = None
-            detour_countries: List[str] = []
             max_jump = 0
             max_jump_hop = 0
             max_jump_ip = ""
+            rdns_threads: List[threading.Thread] = []
 
             for raw_line in proc.stdout:
                 if self._stop_event.is_set():
@@ -2383,36 +2461,63 @@ class VladivostokProbe:
                 loc = "Timeout"
                 hop_lat: Optional[float] = None
                 hop_lon: Optional[float] = None
+                hop_entry: Dict[str, Any] = {
+                    "hop": hop_num,
+                    "ip": hop_ip,
+                    "rtt_ms": avg_rtt,
+                    "location": loc,
+                    "lat": hop_lat,
+                    "lon": hop_lon,
+                    "rdns": "",
+                }
+
                 if hop_ip != "*":
                     if is_private_or_special_ipv4(hop_ip):
-                        loc = "LAN / Carrier"
+                        hop_entry["location"] = "LAN / Carrier"
                     else:
                         def _on_hop_enriched(
-                            _ip: str, _geo: GeoInfo, _hnum: int = hop_num, _sel: str = sel
+                            _ip: str, _geo: GeoInfo, _entry: Dict[str, Any] = hop_entry
                         ) -> None:
                             with self._lock:
-                                slot = self._state["traces"].get(_sel)
-                                if not slot:
+                                if _entry.get("rdns_corrected"):
                                     return
-                                for item in slot["hops"]:
-                                    if item["hop"] == _hnum and item["ip"] == _ip:
-                                        item["location"] = _geo.display()
-                                        if _geo.lat is not None and _geo.lon is not None:
-                                            item["lat"] = _geo.lat
-                                            item["lon"] = _geo.lon
+                                _entry["location"] = _geo.display()
+                                if _geo.lat is not None and _geo.lon is not None:
+                                    _entry["lat"] = _geo.lat
+                                    _entry["lon"] = _geo.lon
 
                         geo = self._resolver.lookup(
                             hop_ip, on_async_resolved=_on_hop_enriched
                         )
-                        loc = geo.display() if geo is not None else "Resolving..."
+                        hop_entry["location"] = geo.display() if geo is not None else "Resolving..."
                         if geo is not None:
-                            hop_lat = geo.lat
-                            hop_lon = geo.lon
-                        if geo is not None and geo.has_country:
-                            c_low = _norm_geo_name(geo.country)
-                            if c_low not in ("japan", "russia", "south korea", "korea"):
-                                if geo.country not in detour_countries:
-                                    detour_countries.append(geo.country)
+                            hop_entry["lat"] = geo.lat
+                            hop_entry["lon"] = geo.lon
+
+                        # Async PTR (rDNS) lookup to fix GeoIP HQ mismatches (e.g. sto1.he.net -> Stockholm)
+                        if hop_ip != dest_ip:
+                            def _rdns_worker(
+                                _ip: str = hop_ip, _entry: Dict[str, Any] = hop_entry
+                            ) -> None:
+                                try:
+                                    ptr_host = socket.gethostbyaddr(_ip)[0]
+                                except Exception:
+                                    return
+                                pop = _parse_rdns_pop(ptr_host)
+                                with self._lock:
+                                    _entry["rdns"] = ptr_host
+                                    if pop is not None:
+                                        c_name, city_name, p_lat, p_lon = pop
+                                        _entry["location"] = f"{c_name} / {city_name}"
+                                        _entry["lat"] = p_lat
+                                        _entry["lon"] = p_lon
+                                        _entry["rdns_corrected"] = True
+
+                            rt = threading.Thread(
+                                target=_rdns_worker, name=f"rdns-{hop_num}", daemon=True
+                            )
+                            rt.start()
+                            rdns_threads.append(rt)
 
                 if avg_rtt is not None and prev_rtt is not None:
                     jump = avg_rtt - prev_rtt
@@ -2423,16 +2528,7 @@ class VladivostokProbe:
                 if avg_rtt is not None:
                     prev_rtt = avg_rtt
 
-                hops.append(
-                    {
-                        "hop": hop_num,
-                        "ip": hop_ip,
-                        "rtt_ms": avg_rtt,
-                        "location": loc,
-                        "lat": hop_lat,
-                        "lon": hop_lon,
-                    }
-                )
+                hops.append(hop_entry)
                 with self._lock:
                     self._state["traces"][sel]["hops"] = list(hops)
 
@@ -2448,6 +2544,21 @@ class VladivostokProbe:
                 proc.wait(timeout=3.0)
             except Exception:
                 pass
+
+            # Give fast PTR lookups a brief moment to finish before summarizing detour countries.
+            for rt in rdns_threads:
+                rt.join(timeout=0.35)
+
+            detour_countries: List[str] = []
+            with self._lock:
+                for item in hops:
+                    loc_s = str(item.get("location") or "")
+                    if "/" in loc_s and loc_s != "LAN / Carrier":
+                        c_part = loc_s.split("/", 1)[0].strip()
+                        c_low = _norm_geo_name(c_part)
+                        if c_low and c_low not in ("unknown", "japan", "russia", "south korea", "korea"):
+                            if c_part not in detour_countries:
+                                detour_countries.append(c_part)
 
             if detour_countries:
                 diag_code = "detour"

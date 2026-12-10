@@ -2020,7 +2020,8 @@
           lon: h.lon,
           rtt_ms: h.rtt_ms,
           label,
-          fullLoc: h.location
+          fullLoc: h.location,
+          rdns: h.rdns || ""
         });
       }
       return pts;
@@ -2779,7 +2780,8 @@
         `IP: ${p.ip}`,
         `RTT: ${p.rtt_ms != null ? p.rtt_ms + "ms" : "*"}`,
         delta != null ? `Δ: ${delta >= 0 ? "+" : ""}${delta}ms` : null,
-        segKm > 0 ? `+${segKm.toLocaleString()} km` : null
+        segKm > 0 ? `+${segKm.toLocaleString()} km` : null,
+        p.rdns ? `rDNS: ${p.rdns}` : null
       ].filter(Boolean);
 
       return {
@@ -2902,6 +2904,7 @@
           tip.innerHTML =
             `<div style="color:#fff; font-weight:800; margin-bottom:2px;">Hop #${p.hop} — ${p.fullLoc}</div>` +
             `<div style="color:#9ca3af;">IP: <span style="color:#eee;">${p.ip}</span> | RTT: <span style="color:${(p.rtt_ms || 0) >= 120 ? "#f87171" : "#4ade80"};">${p.rtt_ms != null ? p.rtt_ms + "ms" : "*"}</span></div>` +
+            (p.rdns ? `<div style="color:#60a5fa; font-size:10px;">rDNS: ${p.rdns}</div>` : "") +
             `<div style="color:#6b7280; font-size:10px;">GPS: ${p.lat.toFixed(2)}, ${p.lon.toFixed(2)}</div>`;
           tip.style.display = "block";
           tip.style.left = Math.min(rect.width - 210, mx + 14) + "px";
