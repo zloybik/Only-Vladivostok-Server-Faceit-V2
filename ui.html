@@ -335,9 +335,11 @@
     .vvo-bar.normal { border-color: rgba(250, 204, 21, 0.35); }
     .vvo-bar.detour { border-color: rgba(248, 113, 113, 0.45); background: rgba(248, 113, 113, 0.06); }
     .vvo-left { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-    .vvo-pings { display: flex; align-items: center; gap: 6px; font-size: 10.5px; }
+    .vvo-pings { display: flex; align-items: center; gap: 6px; font-size: 10.5px; flex-wrap: wrap; }
     .vvo-sep { color: #444; }
     .vvo-ping { font-family: monospace; font-weight: 800; color: #fff; }
+    .vvo-jl { font-family: monospace; font-size: 9.5px; color: #777; }
+    .vvo-jl.loss { color: var(--red); font-weight: 700; }
     .vvo-verdict { color: #aaa; font-size: 10px; }
     .vvo-bar.direct .vvo-verdict { color: var(--green); }
     .vvo-bar.normal .vvo-verdict { color: var(--yellow); }
@@ -783,9 +785,9 @@
     <div id="vvoBar" class="vvo-bar">
       <div class="vvo-left">
         <div class="vvo-pings">
-          <span><span id="vvoLabel" style="color:#888; font-weight:700;">VVO</span> <span id="vvoPing" class="vvo-ping">...</span></span>
+          <span><span id="vvoLabel" style="color:#888; font-weight:700;">VVO</span> <span id="vvoPing" class="vvo-ping">...</span> <span id="vvoJl" class="vvo-jl"></span></span>
           <span class="vvo-sep">|</span>
-          <span><span style="color:#888; font-weight:700;">NSK</span> <span id="nskPing" class="vvo-ping">...</span></span>
+          <span><span style="color:#888; font-weight:700;">NSK</span> <span id="nskPing" class="vvo-ping">...</span> <span id="nskJl" class="vvo-jl"></span></span>
         </div>
         <span id="vvoVerdict" class="vvo-verdict">Checking route...</span>
       </div>
@@ -1277,17 +1279,32 @@
       const vp = st.vvo_probe || {};
       const vBar = document.getElementById("vvoBar");
       const vPing = document.getElementById("vvoPing");
+      const vJl = document.getElementById("vvoJl");
       const nPing = document.getElementById("nskPing");
+      const nJl = document.getElementById("nskJl");
       const vVerdict = document.getElementById("vvoVerdict");
       const tier = vp.tier || "checking";
       vBar.className = "vvo-bar " + (["direct", "normal", "detour"].includes(tier) ? tier : "");
       vPing.textContent = vp.ping_ms != null ? `${vp.ping_ms}ms` : "--";
+      if (vp.jitter_ms != null || vp.loss_pct != null) {
+        const jStr = vp.jitter_ms != null ? `±${vp.jitter_ms}` : "";
+        const lStr = vp.loss_pct != null ? `${vp.loss_pct}%` : "";
+        vJl.textContent = [jStr, lStr].filter(Boolean).join(" ");
+        vJl.className = "vvo-jl" + ((vp.loss_pct || 0) > 0 ? " loss" : "");
+      } else {
+        vJl.textContent = "";
+      }
       if (vp.nsk_ping_ms != null) {
         nPing.textContent = `${vp.nsk_ping_ms}ms`;
         nPing.style.color = vp.nsk_ping_ms < 95 ? "var(--green)" : (vp.nsk_ping_ms <= 145 ? "var(--yellow)" : "var(--red)");
+        const njStr = vp.nsk_jitter_ms != null ? `±${vp.nsk_jitter_ms}` : "";
+        const nlStr = vp.nsk_loss_pct != null ? `${vp.nsk_loss_pct}%` : "";
+        nJl.textContent = [njStr, nlStr].filter(Boolean).join(" ");
+        nJl.className = "vvo-jl" + ((vp.nsk_loss_pct || 0) > 0 ? " loss" : "");
       } else {
         nPing.textContent = "--";
         nPing.style.color = "#888";
+        nJl.textContent = "";
       }
       if (tier === "direct") vVerdict.textContent = `🌊 ${t.vvoDirect}`;
       else if (tier === "normal") vVerdict.textContent = `🟡 ${t.vvoNormal}`;
@@ -1657,13 +1674,16 @@
         `  - ${p.ip} | ${p.location} | rtt=${p.measured_rtt_ms != null ? Math.round(p.measured_rtt_ms) + "ms" : "-"} | delay=+${p.real_delay_ms || 0}ms`
       ).join("\n");
 
+      const fmtStat = (p, j, l) => p != null
+        ? `${p}ms (±${j ?? 0}ms, ${l ?? 0}% loss)`
+        : "N/A";
       const report = [
         `=== PATHFINDER Debug Report ===`,
         `Version     : v${upd.current_version || "2.0.3-beta"}`,
         `Status      : ${st.global_enabled ? "ACTIVE" : "OFF"} | BanMode=${(st.ban_mode || "delay").toUpperCase()} (+${st.extra_delay_ms || 0}ms, ${st.delay_direction || "outbound"})`,
         `Auto-Safe   : enabled=${!!asInfo.enabled}, cs2_running=${!!asInfo.game_running}, paused=${!!asInfo.paused_by_game}`,
         `GeoIP MMDB  : loaded=${!!st.mmdb_loaded}, build=${st.mmdb_build_date || "N/A"}, cached_ips=${st.cached_ips || 0}`,
-        `Route Probe : VVO_Main=${vp.ping_ms != null ? vp.ping_ms + "ms" : "N/A"} (${vp.target_ip || "5.101.218.35"}) | VVO_Alt=${vp.compare_ping_ms != null ? vp.compare_ping_ms + "ms" : "N/A"} (${vp.compare_ip || "5.101.218.160"}) | NSK=${vp.nsk_ping_ms != null ? vp.nsk_ping_ms + "ms" : "N/A"} (${vp.nsk_ip || "146.185.199.1"}) | tier=${vp.tier || "unknown"}`,
+        `Route Probe : VVO_Main=${fmtStat(vp.ping_ms, vp.jitter_ms, vp.loss_pct)} (${vp.target_ip || "5.101.218.35"}) | VVO_Alt=${fmtStat(vp.compare_ping_ms, vp.compare_jitter_ms, vp.compare_loss_pct)} (${vp.compare_ip || "5.101.218.160"}) | NSK=${fmtStat(vp.nsk_ping_ms, vp.nsk_jitter_ms, vp.nsk_loss_pct)} (${vp.nsk_ip || "146.185.199.1"}) | tier=${vp.tier || "unknown"}`,
         `Bypass      : cities=[${(st.bypass_cities || []).join(", ")}]`,
         `Banned      : cities=[${(st.delayed_rules?.cities || []).join(", ")}] | countries=${(st.delayed_rules?.countries || []).length}`,
         `Proc Filter : enabled=${!!pf.enabled}, targets=[${(pf.target_processes || []).join(", ")}]`,

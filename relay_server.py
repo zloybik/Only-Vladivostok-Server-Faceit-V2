@@ -2224,8 +2224,14 @@ class VladivostokProbe:
             "compare_ip": self.compare_ip,
             "nsk_ip": self.nsk_ip,
             "ping_ms": None,
+            "jitter_ms": None,
+            "loss_pct": None,
             "compare_ping_ms": None,
+            "compare_jitter_ms": None,
+            "compare_loss_pct": None,
             "nsk_ping_ms": None,
+            "nsk_jitter_ms": None,
+            "nsk_loss_pct": None,
             "tier": "checking" if self.enabled else "disabled",
             "checked_at": "",
             "trace_running": False,
@@ -2294,14 +2300,18 @@ class VladivostokProbe:
                 summary = "Windows only"
                 return
 
-            # Refresh quick ping for this node.
-            node_rtt = self._run_ping_once(dest_ip)
-            if node_rtt is not None:
+            # Refresh quick ping stats for this node.
+            node_stats = self._run_ping_stats(dest_ip, count=4)
+            if node_stats["ping_ms"] is not None:
                 with self._lock:
                     if sel == "alt":
-                        self._state["compare_ping_ms"] = node_rtt
+                        self._state["compare_ping_ms"] = node_stats["ping_ms"]
+                        self._state["compare_jitter_ms"] = node_stats["jitter_ms"]
+                        self._state["compare_loss_pct"] = node_stats["loss_pct"]
                     else:
-                        self._state["ping_ms"] = node_rtt
+                        self._state["ping_ms"] = node_stats["ping_ms"]
+                        self._state["jitter_ms"] = node_stats["jitter_ms"]
+                        self._state["loss_pct"] = node_stats["loss_pct"]
 
             creation_flags = 0x08000000  # CREATE_NO_WINDOW
             proc = subprocess.Popen(
@@ -2435,15 +2445,17 @@ class VladivostokProbe:
                     t.get("running") for t in self._state["traces"].values()
                 )
 
-    def _run_ping_once(self, ip_target: str) -> Optional[int]:
+    def _run_ping_stats(self, ip_target: str, count: int = 4) -> Dict[str, Any]:
+        empty: Dict[str, Any] = {"ping_ms": None, "jitter_ms": None, "loss_pct": None}
         if os.name != "nt" or not ip_target:
-            return None
+            return empty
+        n_pkts = max(2, int(count))
         try:
             creation_flags = 0x08000000  # CREATE_NO_WINDOW
             proc = subprocess.run(
-                ["ping", "-n", "2", "-w", str(self.timeout_ms), ip_target],
+                ["ping", "-n", str(n_pkts), "-w", str(self.timeout_ms), ip_target],
                 capture_output=True,
-                timeout=max(4.0, (self.timeout_ms * 3) / 1000.0),
+                timeout=max(6.0, (self.timeout_ms * (n_pkts + 2)) / 1000.0),
                 creationflags=creation_flags,
             )
             text = proc.stdout.decode("utf-8", errors="ignore")
@@ -2457,17 +2469,48 @@ class VladivostokProbe:
                 m = re.search(r"[=<]\s*(\d+)\s*ms", line, re.IGNORECASE)
                 if m:
                     samples.append(int(m.group(1)))
+            received = min(n_pkts, len(samples))
+            loss_pct = int(round(((n_pkts - received) / n_pkts) * 100))
             if samples:
-                return int(round(sum(samples) / len(samples)))
+                avg_ms = int(round(sum(samples) / len(samples)))
+                if len(samples) >= 2:
+                    diffs = [abs(samples[i] - samples[i - 1]) for i in range(1, len(samples))]
+                    jitter_ms = int(round(sum(diffs) / len(diffs)))
+                else:
+                    jitter_ms = 0
+                return {"ping_ms": avg_ms, "jitter_ms": jitter_ms, "loss_pct": loss_pct}
+            return {"ping_ms": None, "jitter_ms": None, "loss_pct": 100}
         except Exception:
-            pass
-        return None
+            return empty
+
+    def _run_ping_once(self, ip_target: str) -> Optional[int]:
+        return self._run_ping_stats(ip_target, count=2)["ping_ms"]
 
     def _loop(self) -> None:
         while not self._stop_event.is_set():
-            rtt = self._run_ping_once(self.target_ip)
-            comp_rtt = self._run_ping_once(self.compare_ip) if self.compare_ip else None
-            nsk_rtt = self._run_ping_once(self.nsk_ip) if self.nsk_ip else None
+            results: Dict[str, Dict[str, Any]] = {}
+            targets = [("main", self.target_ip)]
+            if self.compare_ip:
+                targets.append(("alt", self.compare_ip))
+            if self.nsk_ip:
+                targets.append(("nsk", self.nsk_ip))
+
+            def _probe_one(key: str, ip_str: str) -> None:
+                results[key] = self._run_ping_stats(ip_str, count=4)
+
+            workers = [
+                threading.Thread(target=_probe_one, args=(k, ip), daemon=True)
+                for k, ip in targets
+            ]
+            for w in workers:
+                w.start()
+            for w in workers:
+                w.join(timeout=10.0)
+
+            main_s = results.get("main", {"ping_ms": None, "jitter_ms": None, "loss_pct": None})
+            alt_s = results.get("alt", {"ping_ms": None, "jitter_ms": None, "loss_pct": None})
+            nsk_s = results.get("nsk", {"ping_ms": None, "jitter_ms": None, "loss_pct": None})
+            rtt = main_s["ping_ms"]
             if rtt is None:
                 tier = "timeout"
             elif rtt < 48:
@@ -2477,9 +2520,15 @@ class VladivostokProbe:
             else:
                 tier = "detour"
             with self._lock:
-                self._state["ping_ms"] = rtt
-                self._state["compare_ping_ms"] = comp_rtt
-                self._state["nsk_ping_ms"] = nsk_rtt
+                self._state["ping_ms"] = main_s["ping_ms"]
+                self._state["jitter_ms"] = main_s["jitter_ms"]
+                self._state["loss_pct"] = main_s["loss_pct"]
+                self._state["compare_ping_ms"] = alt_s["ping_ms"]
+                self._state["compare_jitter_ms"] = alt_s["jitter_ms"]
+                self._state["compare_loss_pct"] = alt_s["loss_pct"]
+                self._state["nsk_ping_ms"] = nsk_s["ping_ms"]
+                self._state["nsk_jitter_ms"] = nsk_s["jitter_ms"]
+                self._state["nsk_loss_pct"] = nsk_s["loss_pct"]
                 self._state["tier"] = tier
                 self._state["checked_at"] = time.strftime("%H:%M:%S")
             self._wake_event.wait(timeout=self.interval_sec)
