@@ -50,6 +50,7 @@
     "mmdb_path": "GeoLite2-City.mmdb",
     "cache_file": "geoip_cache.json",
     "auto_download_if_missing": true,
+    "auto_update_days": 14,
     "mmdb_download_urls": [
       "https://github.com/P3TERX/GeoLite.mmdb/raw/download/GeoLite2-City.mmdb",
       "https://raw.githubusercontent.com/P3TERX/GeoLite.mmdb/download/GeoLite2-City.mmdb"

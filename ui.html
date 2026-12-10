@@ -979,7 +979,10 @@
 
     <!-- Footer -->
     <div class="footer">
-      <span id="footerMmdb">MMDB: loading...</span>
+      <div style="display:flex; align-items:center; gap:6px;">
+        <span id="footerMmdb">MMDB: loading...</span>
+        <button type="button" id="btnUpdateDb" class="mini-btn" onclick="updateGeoDb()">Update DB</button>
+      </div>
       <a id="footerRepo" href="https://github.com/zloybik/Only-Vladivostok-Server-Faceit-V2" target="_blank" rel="noopener">v2.0.3-beta | GitHub</a>
     </div>
   </div>
@@ -1447,8 +1450,16 @@
       renderWgPreview();
 
       document.getElementById("footerMmdb").textContent = st.mmdb_loaded
-        ? `MMDB: READY (${st.mmdb_build_date || "-"})`
-        : "MMDB: HTTP FALLBACK";
+        ? `MMDB: ${st.mmdb_build_date || "READY"}`
+        : "MMDB: HTTP ONLY";
+      const dbBtn = document.getElementById("btnUpdateDb");
+      if (st.mmdb_updating) {
+        dbBtn.textContent = "Updating...";
+        dbBtn.disabled = true;
+      } else {
+        dbBtn.textContent = currentLang === "ja" ? "DB更新" : "Update DB";
+        dbBtn.disabled = false;
+      }
 
       const upd = st.update || {};
       const uBanner = document.getElementById("updateBanner");
@@ -1542,6 +1553,12 @@
       const res = await api("POST", "/trace-vvo", {});
       render(res.status);
       showToast("Running GeoIP tracert to Vladivostok...");
+    }
+
+    async function updateGeoDb() {
+      const res = await api("POST", "/update-geoip", {});
+      render(res.status);
+      showToast(currentLang === "ja" ? "GeoIP DB をバックグラウンドで更新中..." : "Updating GeoLite2-City.mmdb in background...");
     }
 
     async function probeVvoNow() {

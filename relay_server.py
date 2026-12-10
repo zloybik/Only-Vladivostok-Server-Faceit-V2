@@ -254,6 +254,7 @@ class GeoIPResolver:
         raw_cache = str(geo_cfg.get("cache_file", "")).strip()
         self.cache_file = resolve_local_path(raw_cache) if raw_cache else ""
         self.auto_download = bool(geo_cfg.get("auto_download_if_missing", False))
+        self.auto_update_days = max(0, int(geo_cfg.get("auto_update_days", 14)))
         self.download_urls = list(geo_cfg.get("mmdb_download_urls", DEFAULT_MMDB_URLS))
 
         self.http_fallback_enabled = bool(geo_cfg.get("http_fallback_enabled", True))
@@ -290,6 +291,8 @@ class GeoIPResolver:
         self.http_hits: int = 0
         self.http_city_enriched: int = 0
         self.http_rate_limited: int = 0
+        self.mmdb_updating: bool = False
+        self.mmdb_update_status: str = ""
 
         self._executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="geoip")
         self.self_bypass_ips: Set[str] = set()
@@ -435,6 +438,16 @@ class GeoIPResolver:
                 "enabled" if self.http_fallback_enabled else "disabled",
                 initial_cache,
             )
+            # Auto-update in background if local MMDB is older than auto_update_days.
+            if self.auto_update_days > 0 and build_epoch > 0:
+                age_days = (time.time() - build_epoch) / 86400.0
+                if age_days >= self.auto_update_days:
+                    log.info(
+                        "GeoLite2-City.mmdb is %.0f days old (>= %d); refreshing in background...",
+                        age_days,
+                        self.auto_update_days,
+                    )
+                    self.update_mmdb_async()
         except Exception as exc:
             log.warning(
                 "GeoIP FALLBACK: Failed to open %s (%s); using HTTP fallback API | cache_entries=%d",
@@ -465,15 +478,77 @@ class GeoIPResolver:
         with self._lock:
             return target in self._running_names
 
+    def update_mmdb_async(self) -> bool:
+        """Download and hot-reload GeoLite2-City.mmdb in a background thread."""
+        with self._lock:
+            if self.mmdb_updating:
+                return False
+            self.mmdb_updating = True
+            self.mmdb_update_status = "downloading"
+        threading.Thread(
+            target=self._update_mmdb_worker, name="mmdb-updater", daemon=True
+        ).start()
+        return True
+
+    def _update_mmdb_worker(self) -> None:
+        try:
+            ok = download_mmdb(self.mmdb_path, self.download_urls)
+            if not ok or geoip2 is None:
+                with self._lock:
+                    self.mmdb_update_status = "failed"
+                return
+            new_reader = open_mmdb_reader(self.mmdb_path)
+            meta = new_reader.metadata()
+            build_epoch = int(getattr(meta, "build_epoch", 0))
+            build_date = (
+                datetime.fromtimestamp(build_epoch, tz=timezone.utc).strftime("%Y-%m-%d")
+                if build_epoch > 0
+                else "unknown"
+            )
+            old_reader = self._reader
+            with self._lock:
+                self._reader = new_reader
+                self.mmdb_loaded = True
+                self.mmdb_type = str(getattr(meta, "database_type", "GeoLite2-City"))
+                self.mmdb_node_count = int(getattr(meta, "node_count", 0))
+                self.mmdb_build_date = build_date
+                self.mmdb_size_mb = round(os.path.getsize(self.mmdb_path) / (1024 * 1024), 2)
+                # Drop negative/partial cache entries so they re-resolve against the fresh DB.
+                self._cache = {
+                    k: v for k, v in self._cache.items() if v.info.is_positive
+                }
+                self.mmdb_update_status = f"updated ({build_date})"
+            if old_reader is not None:
+                try:
+                    old_reader.close()
+                except Exception:
+                    pass
+            print(
+                f"\n{Ansi.BOLD}{Ansi.GREEN}GeoIP DB UPDATED:{Ansi.RESET} "
+                f"hot-reloaded {self.mmdb_node_count:,} nodes (built {build_date}).\n",
+                flush=True,
+            )
+        except Exception as exc:
+            log.warning("GeoIP DB hot-reload failed: %s", exc)
+            with self._lock:
+                self.mmdb_update_status = "failed"
+        finally:
+            with self._lock:
+                self.mmdb_updating = False
+
     def stats(self) -> Dict[str, Any]:
         with self._lock:
             pos = sum(1 for e in self._cache.values() if e.info.is_positive)
             neg = len(self._cache) - pos
+            updating = self.mmdb_updating
+            upd_status = self.mmdb_update_status
         return {
             "geoip_mode": self.mode,
             "mmdb_loaded": self.mmdb_loaded,
             "mmdb_node_count": self.mmdb_node_count,
             "mmdb_build_date": self.mmdb_build_date,
+            "mmdb_updating": updating,
+            "mmdb_update_status": upd_status,
             "cached_ips": pos + neg,
             "cache_positive": pos,
             "cache_negative": neg,
@@ -2220,7 +2295,17 @@ class VladivostokProbe:
                     if is_private_or_special_ipv4(hop_ip):
                         loc = "LAN / Carrier"
                     else:
-                        geo = self._resolver.lookup(hop_ip)
+                        def _on_hop_enriched(
+                            _ip: str, _geo: GeoInfo, _hnum: int = hop_num
+                        ) -> None:
+                            with self._lock:
+                                for item in self._state["trace_hops"]:
+                                    if item["hop"] == _hnum and item["ip"] == _ip:
+                                        item["location"] = _geo.display()
+
+                        geo = self._resolver.lookup(
+                            hop_ip, on_async_resolved=_on_hop_enriched
+                        )
                         loc = geo.display() if geo is not None else "Resolving..."
                         if geo is not None and geo.has_country:
                             c_low = _norm_geo_name(geo.country)
@@ -2559,7 +2644,17 @@ class VladivostokProbe:
                     if is_private_or_special_ipv4(hop_ip):
                         loc = "LAN / Carrier"
                     else:
-                        geo = self._resolver.lookup(hop_ip)
+                        def _on_hop_enriched(
+                            _ip: str, _geo: GeoInfo, _hnum: int = hop_num
+                        ) -> None:
+                            with self._lock:
+                                for item in self._state["trace_hops"]:
+                                    if item["hop"] == _hnum and item["ip"] == _ip:
+                                        item["location"] = _geo.display()
+
+                        geo = self._resolver.lookup(
+                            hop_ip, on_async_resolved=_on_hop_enriched
+                        )
                         loc = geo.display() if geo is not None else "Resolving..."
                         if geo is not None and geo.has_country:
                             c_low = _norm_geo_name(geo.country)
@@ -2954,6 +3049,16 @@ def make_control_handler(
                         200,
                         {"ok": True, "status": self._full_status(engine.status_snapshot())},
                     )
+                elif path == "/update-geoip":
+                    started = interceptor.resolver.update_mmdb_async()
+                    self._send_json(
+                        200,
+                        {
+                            "ok": True,
+                            "started": started,
+                            "status": self._full_status(engine.status_snapshot()),
+                        },
+                    )
                 elif path == "/probe-vvo":
                     vvo_probe.trigger_now()
                     self._send_json(
@@ -2965,6 +3070,16 @@ def make_control_handler(
                     self._send_json(
                         200,
                         {"ok": True, "status": self._full_status(engine.status_snapshot())},
+                    )
+                elif path == "/update-geoip":
+                    started = interceptor.resolver.update_mmdb_async()
+                    self._send_json(
+                        200,
+                        {
+                            "ok": True,
+                            "started": started,
+                            "status": self._full_status(engine.status_snapshot()),
+                        },
                     )
                 elif path == "/config":
                     if "visual_ping" in payload and isinstance(payload["visual_ping"], dict):
