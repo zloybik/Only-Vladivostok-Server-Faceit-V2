@@ -532,6 +532,40 @@
       cursor: grab;
     }
     #fullMapCanvas.dragging { cursor: grabbing; }
+    .map-fx-dot {
+      display: none;
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 8px;
+      height: 8px;
+      margin: -4px 0 0 -4px;
+      border-radius: 50%;
+      background: #ffffff;
+      pointer-events: none;
+      z-index: 4;
+      will-change: transform;
+    }
+    .map-fx-radar {
+      display: none;
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 64px;
+      height: 64px;
+      margin: -32px 0 0 -32px;
+      border-radius: 50%;
+      border: 1px solid rgba(74, 222, 128, 0.3);
+      background: conic-gradient(from 0deg, rgba(74, 222, 128, 0.28) 0deg, rgba(74, 222, 128, 0) 65deg, transparent 360deg);
+      pointer-events: none;
+      z-index: 3;
+      animation: pf-radar-spin 2.8s linear infinite;
+      will-change: transform;
+    }
+    @keyframes pf-radar-spin {
+      from { transform: translate(var(--rx, -999px), var(--ry, -999px)) rotate(0deg); }
+      to { transform: translate(var(--rx, -999px), var(--ry, -999px)) rotate(360deg); }
+    }
     .map-tooltip {
       display: none;
       position: absolute;
@@ -1203,6 +1237,10 @@
     </div>
     <div class="map-modal-stage" id="fullMapStage">
       <canvas id="fullMapCanvas"></canvas>
+      <div id="mapFxRadar" class="map-fx-radar"></div>
+      <div id="mapFxDot0" class="map-fx-dot"></div>
+      <div id="mapFxDot1" class="map-fx-dot"></div>
+      <div id="mapFxDot2" class="map-fx-dot"></div>
       <div id="fullMapTooltip" class="map-tooltip"></div>
     </div>
     <div id="fullMapHops" class="map-modal-hops"></div>
@@ -2505,12 +2543,14 @@
       resetFullMapCam();
       renderFullMapHud();
       scheduleMapRedraw();
+      startDomPulseAnim();
     }
 
     function closeFullMap() {
       window._fullMapOpen = false;
       document.getElementById("fullMapModal").classList.remove("open");
       document.getElementById("fullMapTooltip").style.display = "none";
+      stopDomPulseAnim();
       scheduleMapRedraw();
     }
 
@@ -2537,6 +2577,7 @@
         c.dragOrigTx = c.tx;
         c.dragOrigTy = c.ty;
         canvas.classList.add("dragging");
+        syncDomRadarPos();
       });
 
       window.addEventListener("mousemove", (e) => {
@@ -2609,6 +2650,77 @@
       });
     })();
 
+    // Ultra-light DOM pulse + radar sweep (updates 3 tiny 8px divs instead of 1920x1080 canvas!)
+    window._domFxAnimId = null;
+    function syncDomRadarPos() {
+      const radar = document.getElementById("mapFxRadar");
+      if (!radar) return;
+      const proj = window._fullMapCam._lastProjected || [];
+      if (window._fullMapOpen && !window._fullMapCam.dragging && proj.length > 0) {
+        const pEnd = proj[proj.length - 1];
+        radar.style.setProperty("--rx", `${pEnd.x}px`);
+        radar.style.setProperty("--ry", `${pEnd.y}px`);
+        radar.style.display = "block";
+      } else {
+        radar.style.display = "none";
+      }
+    }
+
+    function startDomPulseAnim() {
+      if (window._domFxAnimId) return;
+      const dots = [
+        document.getElementById("mapFxDot0"),
+        document.getElementById("mapFxDot1"),
+        document.getElementById("mapFxDot2")
+      ];
+      const step = (now) => {
+        if (!window._fullMapOpen) {
+          window._domFxAnimId = null;
+          dots.forEach(d => { if (d) d.style.display = "none"; });
+          return;
+        }
+        const arcs = window._fullMapCam._lastArcPaths || [];
+        if (window._fullMapCam.dragging || !arcs.length) {
+          dots.forEach(d => { if (d) d.style.display = "none"; });
+        } else {
+          const phase = (now / 3600) % 1;
+          const total = arcs.length;
+          for (let k = 0; k < dots.length; k++) {
+            const d = dots[k];
+            if (!d) continue;
+            const pPhase = (phase + k / dots.length) % 1;
+            const pos = pPhase * total;
+            const segIdx = Math.min(total - 1, Math.floor(pos));
+            const frac = pos - segIdx;
+            const seg = arcs[segIdx];
+            const pts = seg.screenPts;
+            const fIdx = frac * (pts.length - 1);
+            const i0 = Math.floor(fIdx);
+            const i1 = Math.min(pts.length - 1, i0 + 1);
+            const t = fIdx - i0;
+            const px = pts[i0][0] + (pts[i1][0] - pts[i0][0]) * t;
+            const py = pts[i0][1] + (pts[i1][1] - pts[i0][1]) * t;
+            d.style.display = "block";
+            d.style.boxShadow = `0 0 8px 2px ${seg.col}`;
+            d.style.transform = `translate(${px.toFixed(1)}px, ${py.toFixed(1)}px)`;
+          }
+        }
+        window._domFxAnimId = requestAnimationFrame(step);
+      };
+      window._domFxAnimId = requestAnimationFrame(step);
+    }
+
+    function stopDomPulseAnim() {
+      if (window._domFxAnimId) {
+        cancelAnimationFrame(window._domFxAnimId);
+        window._domFxAnimId = null;
+      }
+      ["mapFxRadar", "mapFxDot0", "mapFxDot1", "mapFxDot2"].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.style.display = "none";
+      });
+    }
+
     // Event-driven zero-idle-CPU redraw (0% CPU when idle, instant response without GPU!)
     window._mapRedrawPending = false;
     function scheduleMapRedraw() {
@@ -2624,7 +2736,7 @@
             drawWorldRoute(bgCtx, fCanvas._cssW, fCanvas._cssH, window._routeMapData, 0.35, false, c);
             const fCtx = fCanvas.getContext("2d");
             fCtx.drawImage(window._fullMapBgCache, 0, 0);
-            drawRouteDynamicOverlay(fCtx, c._lastArcPaths, c._lastProjected, 0.35, false, true, c);
+            syncDomRadarPos();
           }
         } else if (window._tracePanelOpen) {
           const canvas = document.getElementById("traceMapCanvas");
