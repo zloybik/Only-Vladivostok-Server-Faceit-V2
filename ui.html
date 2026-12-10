@@ -2826,9 +2826,9 @@
     function openFullMap() {
       window._fullMapOpen = true;
       document.getElementById("fullMapModal").classList.add("open");
+      renderFullMapHud();
       resizeFullMapCanvas();
       resetFullMapCam();
-      renderFullMapHud();
       scheduleMapRedraw();
       startDomPulseAnim();
     }
@@ -3025,7 +3025,13 @@
       requestAnimationFrame(() => {
         window._mapRedrawPending = false;
         if (window._fullMapOpen) {
+          const stage = document.getElementById("fullMapStage");
           const fCanvas = document.getElementById("fullMapCanvas");
+          if (stage && fCanvas) {
+            if (fCanvas.width !== stage.clientWidth || fCanvas.height !== stage.clientHeight) {
+              resizeFullMapCanvas();
+            }
+          }
           if (fCanvas && fCanvas._cssW) {
             const c = window._fullMapCam;
             const bgCtx = window._fullMapBgCache.getContext("2d");
