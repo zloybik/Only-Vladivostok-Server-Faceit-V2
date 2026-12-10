@@ -224,6 +224,8 @@ class GeoInfo:
     city: str
     source: str
     is_positive: bool = True
+    lat: Optional[float] = None
+    lon: Optional[float] = None
 
     @property
     def has_country(self) -> bool:
@@ -261,7 +263,7 @@ class GeoIPResolver:
         self.http_fallback_url = str(
             geo_cfg.get(
                 "http_fallback_url",
-                "http://ip-api.com/json/{ip}?fields=status,message,country,city",
+                "http://ip-api.com/json/{ip}?fields=status,message,country,city,lat,lon",
             )
         )
         self.http_timeout = float(geo_cfg.get("http_timeout_sec", 3.0))
@@ -329,6 +331,8 @@ class GeoIPResolver:
                         city=str(item.get("city") or "Unknown"),
                         source=str(item.get("source") or "cache"),
                         is_positive=bool(item.get("is_positive", True)),
+                        lat=(float(item["lat"]) if item.get("lat") is not None else None),
+                        lon=(float(item["lon"]) if item.get("lon") is not None else None),
                     )
                     self._cache[ip_str] = _CacheEntry(info=info, expires_at=exp_mono)
                     loaded += 1
@@ -362,6 +366,8 @@ class GeoIPResolver:
                     "city": entry.info.city,
                     "source": entry.info.source,
                     "is_positive": entry.info.is_positive,
+                    "lat": entry.info.lat,
+                    "lon": entry.info.lon,
                     "expires_epoch": exp_wall,
                 }
             self._cache_dirty = False
@@ -585,7 +591,7 @@ class GeoIPResolver:
         # 1. Fast offline lookup when local .mmdb is loaded.
         partial_info: Optional[GeoInfo] = None
         if self._reader is not None:
-            mmdb_country, mmdb_city = self._lookup_mmdb(ip_str)
+            mmdb_country, mmdb_city, mmdb_lat, mmdb_lon = self._lookup_mmdb(ip_str)
             if mmdb_country and mmdb_city:
                 # Both country and city resolved cleanly offline -> never call HTTP API.
                 self.mmdb_hits += 1
@@ -594,6 +600,8 @@ class GeoIPResolver:
                     city=mmdb_city,
                     source="mmdb",
                     is_positive=True,
+                    lat=mmdb_lat,
+                    lon=mmdb_lon,
                 )
                 self._put_cache(ip_str, info, ttl_sec=None)
                 return info
@@ -605,6 +613,8 @@ class GeoIPResolver:
                     city="Unknown",
                     source="mmdb_partial",
                     is_positive=False,
+                    lat=mmdb_lat,
+                    lon=mmdb_lon,
                 )
             else:
                 self.mmdb_misses += 1
@@ -627,27 +637,40 @@ class GeoIPResolver:
         self._put_cache(ip_str, miss_info, ttl_sec=self.negative_cache_ttl)
         return miss_info
 
-    def _lookup_mmdb(self, ip_str: str) -> Tuple[str, str]:
+    def _lookup_mmdb(self, ip_str: str) -> Tuple[str, str, Optional[float], Optional[float]]:
         try:
             resp = self._reader.city(ip_str)
             country = str(resp.country.name or "").strip()
             city = str(resp.city.name or "").strip()
-            return country, city
+            lat = getattr(resp.location, "latitude", None)
+            lon = getattr(resp.location, "longitude", None)
+            lat_f = round(float(lat), 4) if lat is not None else None
+            lon_f = round(float(lon), 4) if lon is not None else None
+            return country, city, lat_f, lon_f
         except Exception:
-            return "", ""
+            return "", "", None, None
 
     @staticmethod
-    def _parse_http_geo_json(data: Dict[str, Any]) -> Tuple[str, str, bool]:
-        """Support ip-api.com (country/city/status) and freeipapi.com (countryName/cityName)."""
+    def _parse_http_geo_json(
+        data: Dict[str, Any],
+    ) -> Tuple[str, str, Optional[float], Optional[float], bool]:
+        """Support ip-api.com (country/city/lat/lon/status) and freeipapi.com."""
         if "status" in data and str(data.get("status", "")).lower() != "success":
-            return "", "", False
+            return "", "", None, None, False
         country = str(data.get("country") or data.get("countryName") or "").strip()
         city = str(data.get("city") or data.get("cityName") or "").strip()
         if country.lower() in ("-", "unknown", "none"):
             country = ""
         if city.lower() in ("-", "unknown", "none"):
             city = ""
-        return country, city, True
+        raw_lat = data.get("lat") if data.get("lat") is not None else data.get("latitude")
+        raw_lon = data.get("lon") if data.get("lon") is not None else data.get("longitude")
+        try:
+            lat_f = round(float(raw_lat), 4) if raw_lat is not None else None
+            lon_f = round(float(raw_lon), 4) if raw_lon is not None else None
+        except (TypeError, ValueError):
+            lat_f, lon_f = None, None
+        return country, city, lat_f, lon_f, True
 
     def _wait_rate_limit_slot(self) -> bool:
         """Respect minimum interval and 429 cooldown. Returns False if currently rate-limited."""
@@ -745,10 +768,20 @@ class GeoIPResolver:
                     break
 
                 if status_code == 200:
-                    api_country, api_city, ok = self._parse_http_geo_json(data)
+                    api_country, api_city, api_lat, api_lon, ok = self._parse_http_geo_json(data)
                     if ok and (api_country or api_city):
                         final_country = api_country or base_country
                         final_city = api_city or "Unknown"
+                        final_lat = (
+                            api_lat
+                            if api_lat is not None
+                            else (partial_info.lat if partial_info is not None else None)
+                        )
+                        final_lon = (
+                            api_lon
+                            if api_lon is not None
+                            else (partial_info.lon if partial_info is not None else None)
+                        )
                         self.http_hits += 1
                         if api_city:
                             self.http_city_enriched += 1
@@ -763,6 +796,8 @@ class GeoIPResolver:
                             city=final_city,
                             source=source,
                             is_positive=has_both,
+                            lat=final_lat,
+                            lon=final_lon,
                         )
                         ttl = None if has_both else self.negative_cache_ttl
                     else:
@@ -2346,6 +2381,8 @@ class VladivostokProbe:
                 avg_rtt = int(round(sum(rtts) / len(rtts))) if rtts else None
 
                 loc = "Timeout"
+                hop_lat: Optional[float] = None
+                hop_lon: Optional[float] = None
                 if hop_ip != "*":
                     if is_private_or_special_ipv4(hop_ip):
                         loc = "LAN / Carrier"
@@ -2360,11 +2397,17 @@ class VladivostokProbe:
                                 for item in slot["hops"]:
                                     if item["hop"] == _hnum and item["ip"] == _ip:
                                         item["location"] = _geo.display()
+                                        if _geo.lat is not None and _geo.lon is not None:
+                                            item["lat"] = _geo.lat
+                                            item["lon"] = _geo.lon
 
                         geo = self._resolver.lookup(
                             hop_ip, on_async_resolved=_on_hop_enriched
                         )
                         loc = geo.display() if geo is not None else "Resolving..."
+                        if geo is not None:
+                            hop_lat = geo.lat
+                            hop_lon = geo.lon
                         if geo is not None and geo.has_country:
                             c_low = _norm_geo_name(geo.country)
                             if c_low not in ("japan", "russia", "south korea", "korea"):
@@ -2386,6 +2429,8 @@ class VladivostokProbe:
                         "ip": hop_ip,
                         "rtt_ms": avg_rtt,
                         "location": loc,
+                        "lat": hop_lat,
+                        "lon": hop_lon,
                     }
                 )
                 with self._lock:

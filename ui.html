@@ -421,6 +421,40 @@
     }
     .trace-advice.good { border-left-color: var(--green); }
     .trace-advice.bad { border-left-color: var(--red); }
+    .trace-map-wrap {
+      position: relative;
+      background: #0b0c10;
+      border: 1px solid #262933;
+      border-radius: 5px;
+      overflow: hidden;
+      margin-bottom: 7px;
+    }
+    #traceMapCanvas {
+      display: block;
+      width: 100%;
+      height: 185px;
+      cursor: pointer;
+    }
+    .trace-map-meta {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 8px;
+      background: #101218;
+      border-top: 1px solid #222530;
+      font-family: monospace;
+      font-size: 9.5px;
+      color: #9ca3af;
+    }
+    #traceMapChain {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      flex: 1;
+    }
+    .trace-map-dist { color: #f87171; font-weight: 700; white-space: nowrap; }
+    .trace-map-dist.ok { color: var(--green); }
     .trace-footer {
       display: flex;
       gap: 6px;
@@ -800,11 +834,19 @@
       <div id="traceSummary" class="trace-summary"></div>
       <div id="traceCompare" class="trace-compare"></div>
       <div id="traceNodeNote" class="trace-note"></div>
+      <div class="trace-map-wrap">
+        <canvas id="traceMapCanvas" width="720" height="370" title="Click to save high-res PNG" onclick="saveRouteMapPng()"></canvas>
+        <div class="trace-map-meta">
+          <span id="traceMapChain">Waiting for GeoIP hops...</span>
+          <span id="traceMapDist" class="trace-map-dist"></span>
+        </div>
+      </div>
       <div id="traceAdvice" class="trace-advice"></div>
       <div id="traceHops"></div>
       <div class="trace-footer">
         <button type="button" id="btnRetraceVvo" class="btn btn-sm" onclick="retraceBothNow()">再計測</button>
-        <button type="button" id="btnCopyIsp" class="btn btn-sm" style="flex:1;" onclick="copyIspReport()">プロバイダ報告文コピー</button>
+        <button type="button" id="btnSaveMapPng" class="btn btn-sm" onclick="saveRouteMapPng()">PNG保存</button>
+        <button type="button" id="btnCopyIsp" class="btn btn-sm" style="flex:1;" onclick="copyIspReport()">プロバイダ報告文</button>
         <button type="button" class="btn btn-sm" onclick="closeTraceBox()">×</button>
       </div>
     </div>
@@ -1096,8 +1138,9 @@
         vvoDetour: "迂回ルート -> ExitLag推奨",
         vvoTimeout: "応答なし (ICMPブロック)",
         vvoChecking: "経路チェック中...",
-        btnCopyIsp: "プロバイダ問い合わせ文をコピー",
+        btnCopyIsp: "ISP報告文",
         btnRetrace: "再計測",
+        btnSavePng: "PNG保存",
         traceNodeNote: "ℹ 実際の試合中のPingは Alt (5.101.218.160) に近くなります。Main (5.101.218.35) は FACEIT が事前Ping測定に使うサーバーです。（両方の結果をセッション中保存・クリックで比較）"
       },
       en: {
@@ -1154,8 +1197,9 @@
         vvoDetour: "Detour -> Use ExitLag",
         vvoTimeout: "No ICMP reply",
         vvoChecking: "Checking route...",
-        btnCopyIsp: "Copy ISP Support Report",
+        btnCopyIsp: "ISP Report",
         btnRetrace: "Re-trace",
+        btnSavePng: "Map PNG",
         traceNodeNote: "ℹ Your in-game ping will be close to Alt (5.101.218.160). Main (5.101.218.35) is what FACEIT uses for pre-match ping checks. (Both routes are saved for this session; click to compare)"
       }
     };
@@ -1218,6 +1262,7 @@
       document.getElementById("tAutoSafeSub").textContent = t.autoSafeSub;
       document.getElementById("btnCopyIsp").textContent = t.btnCopyIsp;
       document.getElementById("btnRetraceVvo").textContent = t.btnRetrace;
+      document.getElementById("btnSaveMapPng").textContent = t.btnSavePng;
       document.getElementById("traceNodeNote").textContent = t.traceNodeNote;
       if (latestStatus) render(latestStatus);
     }
@@ -1389,6 +1434,8 @@
             </div>
           `;
         }).join("");
+
+        updateRouteMapState(activeTr, curView, vp);
       }
 
       // Auto-Safe switch
@@ -1566,6 +1613,416 @@
         document.getElementById("statusDot").className = "status-dot err";
         document.getElementById("statusText").textContent = tr().statusErr;
       }
+    }
+
+    // =========================================================================
+    // Offline Interactive Cyber World Route Map + High-Res PNG Poster Exporter
+    // =========================================================================
+    const WORLD_LAND = [
+      // North America
+      [[-168,66],[-162,70],[-140,70],[-125,70],[-110,68],[-95,69],[-80,63],[-64,60],[-55,52],[-60,46],[-67,45],[-71,41],[-75,35],[-81,31],[-81,25],[-83,29],[-90,29],[-97,26],[-97,20],[-87,21],[-83,10],[-78,8],[-84,9],[-92,15],[-105,20],[-112,28],[-117,32],[-124,40],[-124,49],[-135,57],[-150,60],[-162,55],[-166,60]],
+      // Greenland
+      [[-52,60],[-43,60],[-34,68],[-20,76],[-28,82],[-55,82],[-72,77],[-58,70]],
+      // South America
+      [[-78,9],[-72,12],[-62,10],[-50,2],[-35,-6],[-38,-14],[-41,-22],[-48,-26],[-54,-34],[-64,-41],[-67,-54],[-73,-53],[-75,-46],[-71,-30],[-70,-18],[-81,-5],[-79,2]],
+      // Eurasia (Europe + Russia + Middle East + Asia)
+      [[-9,37],[-9,43],[-2,43],[-4,48],[2,51],[8,54],[10,58],[5,60],[10,64],[18,69],[28,71],[42,67],[55,69],[70,73],[95,76],[115,74],[138,71],[162,69],[178,66],[168,60],[162,56],[156,51],[142,54],[135,44],[131,42],[129,35],[126,37],[122,40],[118,38],[122,31],[119,24],[114,22],[108,21],[109,12],[103,1],[100,6],[98,16],[90,22],[80,14],[77,8],[72,20],[66,25],[57,25],[50,29],[56,22],[52,16],[44,12],[39,21],[35,29],[36,37],[27,37],[26,41],[22,37],[18,40],[13,45],[16,40],[10,44],[4,43],[-5,36]],
+      // UK & Ireland
+      [[-6,50],[1,51],[2,53],[-2,58],[-6,58],[-5,54]],
+      [[-10,52],[-6,52],[-6,55],[-10,55]],
+      // Japan (Honshu / Hokkaido / Kyushu)
+      [[130,31],[131,34],[136,34],[140,35],[141,38],[141,41],[139,40],[136,37],[132,35],[130,33]],
+      [[140,42],[145,43],[144,45],[141,45],[140,43]],
+      // Sakhalin
+      [[142,46],[144,49],[143,54],[142,53],[141,49]],
+      // Africa
+      [[-17,15],[-12,28],[-5,36],[10,37],[12,33],[25,32],[33,31],[39,20],[43,12],[51,11],[41,-2],[40,-15],[35,-24],[28,-33],[18,-34],[15,-22],[12,-12],[9,4],[2,6],[-8,5],[-16,11]],
+      // Madagascar
+      [[44,-25],[47,-25],[50,-15],[48,-12],[44,-18]],
+      // SE Asia Islands (Sumatra / Java / Borneo / Philippines)
+      [[95,5],[105,-6],[106,-7],[114,-8],[114,-7],[105,-5],[96,2]],
+      [[109,1],[117,6],[119,1],[115,-3],[110,-3]],
+      [[120,14],[122,18],[125,12],[123,7],[120,10]],
+      // Australia & New Zealand
+      [[114,-22],[122,-17],[131,-12],[136,-12],[142,-11],[146,-18],[153,-28],[150,-37],[141,-38],[132,-32],[122,-34],[115,-34],[113,-26]],
+      [[167,-46],[172,-43],[178,-37],[174,-36],[171,-41]]
+    ];
+
+    window._routeMapData = { points: [], view: "main", summary: "", vp: {}, distKm: 0, directKm: 0 };
+    window._routeMapAnimId = null;
+
+    function haversineKm(lat1, lon1, lat2, lon2) {
+      const R = 6371;
+      const toRad = d => (d * Math.PI) / 180;
+      const dLat = toRad(lat2 - lat1);
+      const dLon = toRad(lon2 - lon1);
+      const a = Math.sin(dLat / 2) ** 2 +
+        Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+      return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
+
+    function shortHopLabel(loc) {
+      if (!loc) return "?";
+      const parts = String(loc).split("/").map(s => s.trim());
+      if (parts.length >= 2 && parts[1] && parts[1].toLowerCase() !== "unknown") {
+        return parts[1];
+      }
+      return parts[0] || "?";
+    }
+
+    function extractMapPoints(hops) {
+      const pts = [];
+      for (const h of (hops || [])) {
+        if (typeof h.lat !== "number" || typeof h.lon !== "number") continue;
+        const label = shortHopLabel(h.location);
+        const prev = pts[pts.length - 1];
+        if (prev && Math.abs(prev.lat - h.lat) < 0.15 && Math.abs(prev.lon - h.lon) < 0.15) {
+          prev.rtt_ms = h.rtt_ms != null ? h.rtt_ms : prev.rtt_ms;
+          prev.hop = h.hop;
+          if (label !== "Unknown" && prev.label === "Unknown") prev.label = label;
+          continue;
+        }
+        pts.push({
+          hop: h.hop,
+          ip: h.ip,
+          lat: h.lat,
+          lon: h.lon,
+          rtt_ms: h.rtt_ms,
+          label,
+          fullLoc: h.location
+        });
+      }
+      return pts;
+    }
+
+    function updateRouteMapState(activeTr, curView, vp) {
+      const pts = extractMapPoints(activeTr.hops || []);
+      let distKm = 0;
+      for (let i = 1; i < pts.length; i++) {
+        distKm += haversineKm(pts[i - 1].lat, pts[i - 1].lon, pts[i].lat, pts[i].lon);
+      }
+      let directKm = 0;
+      if (pts.length >= 2) {
+        directKm = haversineKm(pts[0].lat, pts[0].lon, pts[pts.length - 1].lat, pts[pts.length - 1].lon);
+      }
+      window._routeMapData = {
+        points: pts,
+        view: curView,
+        summary: activeTr.summary || "",
+        checkedAt: activeTr.checked_at || "",
+        vp: vp || {},
+        distKm: Math.round(distKm),
+        directKm: Math.round(directKm)
+      };
+
+      const chainEl = document.getElementById("traceMapChain");
+      const distEl = document.getElementById("traceMapDist");
+      if (pts.length > 0) {
+        const names = [];
+        for (const p of pts) {
+          if (names[names.length - 1] !== p.label) names.push(p.label);
+        }
+        chainEl.textContent = names.join(" → ");
+        if (pts.length >= 2 && distKm > 0) {
+          const ratio = directKm > 50 ? (distKm / directKm) : 1;
+          distEl.textContent = ratio >= 2.2
+            ? `${Math.round(distKm).toLocaleString()} km (${ratio.toFixed(1)}x detour)`
+            : `${Math.round(distKm).toLocaleString()} km`;
+          distEl.className = "trace-map-dist" + (ratio < 2.2 ? " ok" : "");
+        } else {
+          distEl.textContent = "";
+        }
+      } else {
+        chainEl.textContent = activeTr.running ? "Resolving GeoIP coordinates..." : "No geolocated hops yet";
+        distEl.textContent = "";
+      }
+
+      startRouteMapLoop();
+    }
+
+    function projectLonLat(lon, lat, padX, padY, mapW, mapH) {
+      // Shift longitude slightly so Eurasia & Americas both fit cleanly (-170..+190 -> 0..360)
+      let adj = lon;
+      const x = padX + ((adj + 180) / 360) * mapW;
+      const clampedLat = Math.max(-60, Math.min(82, lat));
+      const y = padY + ((82 - clampedLat) / (82 - (-60))) * mapH;
+      return [x, y];
+    }
+
+    function drawWorldRoute(ctx, W, H, data, phase, posterMode) {
+      const padX = posterMode ? 36 : 10;
+      const padTop = posterMode ? 76 : 24;
+      const padBot = posterMode ? 78 : 16;
+      const mapW = W - padX * 2;
+      const mapH = H - padTop - padBot;
+
+      // Background
+      ctx.fillStyle = "#0b0c10";
+      ctx.fillRect(0, 0, W, H);
+
+      // Subtle radial glow
+      const bgGrad = ctx.createRadialGradient(W * 0.55, H * 0.45, 20, W * 0.55, H * 0.45, W * 0.65);
+      bgGrad.addColorStop(0, "rgba(38, 46, 66, 0.22)");
+      bgGrad.addColorStop(1, "rgba(11, 12, 16, 0)");
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(0, 0, W, H);
+
+      // Lat / Lon graticule
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.045)";
+      ctx.lineWidth = 1;
+      for (let lon = -150; lon <= 150; lon += 30) {
+        const [x] = projectLonLat(lon, 0, padX, padTop, mapW, mapH);
+        ctx.beginPath();
+        ctx.moveTo(x, padTop);
+        ctx.lineTo(x, padTop + mapH);
+        ctx.stroke();
+      }
+      for (let lat = -40; lat <= 70; lat += 30) {
+        const [, y] = projectLonLat(0, lat, padX, padTop, mapW, mapH);
+        ctx.beginPath();
+        ctx.moveTo(padX, y);
+        ctx.lineTo(padX + mapW, y);
+        ctx.stroke();
+      }
+
+      // Land polygons
+      ctx.fillStyle = "#181b22";
+      ctx.strokeStyle = "#2d3342";
+      ctx.lineWidth = posterMode ? 1.4 : 1;
+      for (const poly of WORLD_LAND) {
+        ctx.beginPath();
+        poly.forEach(([lon, lat], idx) => {
+          const [x, y] = projectLonLat(lon, lat, padX, padTop, mapW, mapH);
+          if (idx === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      const pts = data.points || [];
+      const proj = pts.map(p => {
+        const [x, y] = projectLonLat(p.lon, p.lat, padX, padTop, mapW, mapH);
+        return { ...p, x, y };
+      });
+
+      // Draw ideal direct line (dashed green) between first hop and final destination
+      if (proj.length >= 2) {
+        const p0 = proj[0];
+        const pEnd = proj[proj.length - 1];
+        ctx.save();
+        ctx.setLineDash(posterMode ? [8, 6] : [5, 4]);
+        ctx.strokeStyle = "rgba(74, 222, 128, 0.48)";
+        ctx.lineWidth = posterMode ? 2.2 : 1.5;
+        ctx.beginPath();
+        ctx.moveTo(p0.x, p0.y);
+        const mx = (p0.x + pEnd.x) / 2;
+        const my = (p0.y + pEnd.y) / 2 - Math.min(45, Math.hypot(pEnd.x - p0.x, pEnd.y - p0.y) * 0.14);
+        ctx.quadraticCurveTo(mx, my, pEnd.x, pEnd.y);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Draw actual route segments (curved arcs)
+      const segs = [];
+      for (let i = 1; i < proj.length; i++) {
+        const a = proj[i - 1];
+        const b = proj[i];
+        const distPx = Math.hypot(b.x - a.x, b.y - a.y);
+        const mx = (a.x + b.x) / 2;
+        const my = (a.y + b.y) / 2 - Math.min(posterMode ? 70 : 38, distPx * 0.22);
+        const rtt = b.rtt_ms != null ? b.rtt_ms : 0;
+        const col = rtt >= 120 ? "#f87171" : (rtt >= 50 ? "#facc15" : "#4ade80");
+        segs.push({ a, b, mx, my, col });
+
+        // Outer glow
+        ctx.save();
+        ctx.strokeStyle = col;
+        ctx.globalAlpha = 0.24;
+        ctx.lineWidth = posterMode ? 7 : 5;
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.quadraticCurveTo(mx, my, b.x, b.y);
+        ctx.stroke();
+
+        // Crisp inner line
+        ctx.globalAlpha = 0.95;
+        ctx.lineWidth = posterMode ? 2.6 : 1.9;
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.quadraticCurveTo(mx, my, b.x, b.y);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Animated pulse dot travelling along route
+      if (!posterMode && segs.length > 0) {
+        const total = segs.length;
+        const pos = (phase * total) % total;
+        const idx = Math.floor(pos);
+        const t = pos - idx;
+        const s = segs[idx];
+        const inv = 1 - t;
+        const px = inv * inv * s.a.x + 2 * inv * t * s.mx + t * t * s.b.x;
+        const py = inv * inv * s.a.y + 2 * inv * t * s.my + t * t * s.b.y;
+        ctx.save();
+        ctx.fillStyle = "#ffffff";
+        ctx.shadowColor = s.col;
+        ctx.shadowBlur = 12;
+        ctx.beginPath();
+        ctx.arc(px, py, 3.6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Draw hop nodes & non-overlapping labels
+      const placedLabels = [];
+      proj.forEach((p, idx) => {
+        const isFirst = idx === 0;
+        const isLast = idx === proj.length - 1;
+        const rtt = p.rtt_ms != null ? p.rtt_ms : 0;
+        const col = isLast ? "#4ade80" : (rtt >= 120 ? "#f87171" : (rtt >= 50 ? "#facc15" : "#60a5fa"));
+
+        // Pulsing radar ring on final target
+        if (isLast) {
+          const ringR = (posterMode ? 12 : 7) + (posterMode ? 0 : (phase * 14) % 14);
+          ctx.save();
+          ctx.strokeStyle = col;
+          ctx.globalAlpha = posterMode ? 0.45 : Math.max(0.05, 0.7 - (ringR / 22));
+          ctx.lineWidth = posterMode ? 2 : 1.5;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, ringR, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        ctx.save();
+        ctx.fillStyle = col;
+        ctx.strokeStyle = "#0b0c10";
+        ctx.lineWidth = posterMode ? 2.2 : 1.6;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, isLast || isFirst ? (posterMode ? 6.5 : 4.5) : (posterMode ? 4.8 : 3.4), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+
+        // City label with simple anti-overlap
+        const txt = p.rtt_ms != null ? `${p.label} ${p.rtt_ms}ms` : p.label;
+        ctx.font = posterMode ? "bold 13px monospace" : "bold 10.5px monospace";
+        const tw = ctx.measureText(txt).width;
+        let lx = p.x + 7;
+        let ly = p.y - 7;
+        if (lx + tw > W - padX) lx = p.x - tw - 7;
+        if (ly < padTop + 14) ly = p.y + 15;
+        for (const prev of placedLabels) {
+          if (Math.abs(lx - prev.x) < tw + 6 && Math.abs(ly - prev.y) < (posterMode ? 16 : 13)) {
+            ly += (posterMode ? 16 : 13);
+          }
+        }
+        placedLabels.push({ x: lx, y: ly });
+
+        ctx.save();
+        ctx.fillStyle = "rgba(11, 12, 16, 0.78)";
+        ctx.fillRect(lx - 3, ly - (posterMode ? 11 : 9), tw + 6, posterMode ? 15 : 12);
+        ctx.fillStyle = isLast ? "#86efac" : "#e5e7eb";
+        ctx.fillText(txt, lx, ly);
+        ctx.restore();
+      });
+
+      // Top HUD bar
+      const nodeLbl = data.view === "alt" ? "ALT (5.101.218.160)" : "MAIN (5.101.218.35)";
+      if (posterMode) {
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "800 22px Arial, sans-serif";
+        ctx.fillText("PATHFINDER  //  VLADIVOSTOK ROUTE RADAR", padX, 34);
+        ctx.fillStyle = "#9ca3af";
+        ctx.font = "bold 13px monospace";
+        const vp = data.vp || {};
+        const mainP = vp.ping_ms != null ? `${vp.ping_ms}ms` : "--";
+        const altP = vp.compare_ping_ms != null ? `${vp.compare_ping_ms}ms` : "--";
+        const nskP = vp.nsk_ping_ms != null ? `${vp.nsk_ping_ms}ms` : "--";
+        ctx.fillText(`TARGET: ${nodeLbl}   |   MAIN: ${mainP}   |   ALT: ${altP}   |   NSK: ${nskP}`, padX, 56);
+
+        // Right-aligned distance badge
+        if (data.distKm > 0) {
+          const ratio = data.directKm > 50 ? (data.distKm / data.directKm) : 1;
+          const badge = ratio >= 2.2
+            ? `ROUTE: ${data.distKm.toLocaleString()} km  (DETOUR ${ratio.toFixed(1)}x)`
+            : `ROUTE: ${data.distKm.toLocaleString()} km  (DIRECT)`;
+          ctx.fillStyle = ratio >= 2.2 ? "#f87171" : "#4ade80";
+          ctx.font = "bold 15px monospace";
+          const bw = ctx.measureText(badge).width;
+          ctx.fillText(badge, W - padX - bw, 36);
+        }
+
+        // Bottom hop-chain bar
+        ctx.fillStyle = "#11131a";
+        ctx.fillRect(0, H - padBot + 8, W, padBot - 8);
+        ctx.strokeStyle = "#262933";
+        ctx.beginPath();
+        ctx.moveTo(0, H - padBot + 8);
+        ctx.lineTo(W, H - padBot + 8);
+        ctx.stroke();
+
+        const names = [];
+        for (const p of pts) {
+          if (names[names.length - 1] !== p.label) names.push(p.label);
+        }
+        ctx.fillStyle = "#facc15";
+        ctx.font = "bold 14px monospace";
+        ctx.fillText(data.summary || "Route Trace", padX, H - 42);
+        ctx.fillStyle = "#d1d5db";
+        ctx.font = "13px monospace";
+        ctx.fillText(names.join("  ->  ") || "(no geolocated hops)", padX, H - 18);
+      } else {
+        ctx.fillStyle = "rgba(255,255,255,0.75)";
+        ctx.font = "bold 10.5px monospace";
+        ctx.fillText(`ROUTE RADAR • ${nodeLbl}`, 10, 15);
+        ctx.fillStyle = "rgba(74, 222, 128, 0.7)";
+        const leg = "--- direct";
+        const lw = ctx.measureText(leg).width;
+        ctx.fillText(leg, W - lw - 10, 15);
+      }
+    }
+
+    function startRouteMapLoop() {
+      if (window._routeMapAnimId) return;
+      const tick = (now) => {
+        if (!window._tracePanelOpen) {
+          window._routeMapAnimId = null;
+          return;
+        }
+        const canvas = document.getElementById("traceMapCanvas");
+        if (canvas) {
+          const ctx = canvas.getContext("2d");
+          const phase = (now / 3200) % 1;
+          drawWorldRoute(ctx, canvas.width, canvas.height, window._routeMapData, phase, false);
+        }
+        window._routeMapAnimId = requestAnimationFrame(tick);
+      };
+      window._routeMapAnimId = requestAnimationFrame(tick);
+    }
+
+    function saveRouteMapPng() {
+      const data = window._routeMapData || {};
+      if (!data.points || !data.points.length) {
+        showToast(currentLang === "ja" ? "まだマップに表示できるホップがありません" : "No geolocated hops to export yet");
+        return;
+      }
+      const off = document.createElement("canvas");
+      off.width = 1280;
+      off.height = 680;
+      const ctx = off.getContext("2d");
+      drawWorldRoute(ctx, off.width, off.height, data, 0.5, true);
+      const url = off.toDataURL("image/png");
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `pathfinder-route-${data.view || "main"}.png`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      showToast(currentLang === "ja" ? "高画質ルート画像を保存しました！" : "Saved high-res route map PNG!");
     }
 
     function closeTraceBox() {
