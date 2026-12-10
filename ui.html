@@ -319,6 +319,38 @@
     }
 
     /* Status box */
+    .vvo-bar {
+      background: #141414;
+      border: 1px solid #2a2a2a;
+      border-radius: 5px;
+      padding: 6px 10px;
+      margin-bottom: 10px;
+      font-size: 10.5px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .vvo-bar.direct { border-color: rgba(74, 222, 128, 0.35); }
+    .vvo-bar.normal { border-color: rgba(250, 204, 21, 0.35); }
+    .vvo-bar.detour { border-color: rgba(248, 113, 113, 0.45); background: rgba(248, 113, 113, 0.06); }
+    .vvo-left { display: flex; align-items: center; gap: 6px; min-width: 0; }
+    .vvo-ping { font-family: monospace; font-weight: 800; color: #fff; }
+    .vvo-verdict { color: #aaa; font-size: 10px; }
+    .vvo-bar.direct .vvo-verdict { color: var(--green); }
+    .vvo-bar.normal .vvo-verdict { color: var(--yellow); }
+    .vvo-bar.detour .vvo-verdict { color: var(--red); }
+    .vvo-refresh {
+      background: #222;
+      border: 1px solid #3a3a3a;
+      border-radius: 3px;
+      color: #aaa;
+      font-size: 10px;
+      padding: 2px 6px;
+      cursor: pointer;
+    }
+    .vvo-refresh:hover { color: #fff; border-color: #666; }
+
     .status-box {
       background: #141414;
       border: 1px solid #2a2a2a;
@@ -623,7 +655,7 @@
         <img src="/pathfinder-upper.png" alt="Pathfinder" />
         <div class="header-text">
           <h1>PATHFINDER</h1>
-          <p>WINDIVERT RELAY v2.0.2-beta</p>
+          <p>WINDIVERT RELAY v2.0.3-beta</p>
         </div>
       </div>
       <div class="header-controls">
@@ -656,6 +688,16 @@
         <span id="statusText">Connecting...</span>
       </div>
       <span id="statusMeta" style="color:#888; font-family:monospace; font-size:10px;">127.0.0.1:9090</span>
+    </div>
+
+    <!-- Vladivostok Route Diagnostic bar -->
+    <div id="vvoBar" class="vvo-bar">
+      <div class="vvo-left">
+        <span id="vvoLabel" style="color:#888; font-weight:700;">VVO</span>
+        <span id="vvoPing" class="vvo-ping">...</span>
+        <span id="vvoVerdict" class="vvo-verdict">Checking route...</span>
+      </div>
+      <button type="button" class="vvo-refresh" title="Re-check Vladivostok ping" onclick="probeVvoNow()">↻</button>
     </div>
 
     <!-- Tabs -->
@@ -800,6 +842,20 @@
           <input id="procInput" class="text-input" placeholder="cs2.exe" />
           <button type="button" class="btn btn-sm" id="tBtnAddProc" onclick="addProcess()">追加</button>
         </div>
+
+        <div class="row" style="border-top: 1px solid #252525; padding-top: 8px;">
+          <div class="row-info">
+            <div class="row-title">
+              <span id="tAutoSafeTitle">Auto-Safe (CS2起動時に自動停止)</span>
+              <span id="autoSafeBadge" class="ping-badge neutral">OFF</span>
+            </div>
+            <div class="row-sub" id="tAutoSafeSub">cs2.exe 起動中は自動で0ms一時停止（デフォルトOFF）</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="autoSafeSwitch" onchange="toggleAutoSafe(this.checked)" />
+            <span class="slider"></span>
+          </label>
+        </div>
       </div>
 
       <div class="section-title" id="tSecStats">ソケット / パケット統計</div>
@@ -847,7 +903,7 @@
     <!-- Footer -->
     <div class="footer">
       <span id="footerMmdb">MMDB: loading...</span>
-      <a id="footerRepo" href="https://github.com/zloybik/Only-Vladivostok-Server-Faceit-V2" target="_blank" rel="noopener">v2.0.2-beta | GitHub</a>
+      <a id="footerRepo" href="https://github.com/zloybik/Only-Vladivostok-Server-Faceit-V2" target="_blank" rel="noopener">v2.0.3-beta | GitHub</a>
     </div>
   </div>
 
@@ -919,7 +975,14 @@
         banModeLabel: "BANモード（リアルタイム切替 / DNS 53保護）",
         secWg: "WireGuard Split-Tunnel (AllowedIPs)",
         btnCopyWg: "AllowedIPs をコピー",
-        btnClearWg: "クリア"
+        btnClearWg: "クリア",
+        autoSafeTitle: "Auto-Safe (CS2起動時に自動停止)",
+        autoSafeSub: "cs2.exe 起動中は自動で0ms一時停止（デフォルトOFF）",
+        vvoDirect: "直通ケーブル (最良)",
+        vvoNormal: "通常ルート",
+        vvoDetour: "迂回ルート -> ExitLag推奨",
+        vvoTimeout: "応答なし (ICMPブロック)",
+        vvoChecking: "経路チェック中..."
       },
       en: {
         tabServers: "Servers",
@@ -967,7 +1030,14 @@
         banModeLabel: "Ban Mode (live switch / UDP 53 & bypass protected)",
         secWg: "WireGuard Split-Tunnel (AllowedIPs)",
         btnCopyWg: "Copy AllowedIPs",
-        btnClearWg: "Clear"
+        btnClearWg: "Clear",
+        autoSafeTitle: "Auto-Safe (pause on cs2.exe)",
+        autoSafeSub: "Auto-pause to 0ms while cs2.exe is running (OFF by default)",
+        vvoDirect: "Direct Cable",
+        vvoNormal: "Normal Route",
+        vvoDetour: "Detour -> Use ExitLag",
+        vvoTimeout: "No ICMP reply",
+        vvoChecking: "Checking route..."
       }
     };
 
@@ -1025,6 +1095,8 @@
       document.getElementById("tSecWg").textContent = t.secWg;
       document.getElementById("tBtnCopyWg").textContent = t.btnCopyWg;
       document.getElementById("tBtnClearWg").textContent = t.btnClearWg;
+      document.getElementById("tAutoSafeTitle").textContent = t.autoSafeTitle;
+      document.getElementById("tAutoSafeSub").textContent = t.autoSafeSub;
       if (latestStatus) render(latestStatus);
     }
 
@@ -1070,11 +1142,44 @@
       const banMode = st.ban_mode || "delay";
       const banLabel = banMode === "drop" ? "DROP 100%" : `${t.banPrefix} +${st.extra_delay_ms}ms`;
 
+      const asInfo = st.auto_safe || {};
       const dot = document.getElementById("statusDot");
       dot.className = "status-dot " + (st.global_enabled ? "active" : "off");
-      document.getElementById("statusText").textContent = !st.global_enabled
-        ? t.statusOff
-        : (banMode === "drop" ? `${t.statusActive} (DROP 100%)` : `${t.statusActive} (+${st.extra_delay_ms}ms)`);
+      if (asInfo.paused_by_game) {
+        document.getElementById("statusText").textContent = `PAUSED BY ${asInfo.game_process || "cs2.exe"} (0ms)`;
+      } else {
+        document.getElementById("statusText").textContent = !st.global_enabled
+          ? t.statusOff
+          : (banMode === "drop" ? `${t.statusActive} (DROP 100%)` : `${t.statusActive} (+${st.extra_delay_ms}ms)`);
+      }
+
+      // Vladivostok route probe bar
+      const vp = st.vvo_probe || {};
+      const vBar = document.getElementById("vvoBar");
+      const vPing = document.getElementById("vvoPing");
+      const vVerdict = document.getElementById("vvoVerdict");
+      const tier = vp.tier || "checking";
+      vBar.className = "vvo-bar " + (["direct", "normal", "detour"].includes(tier) ? tier : "");
+      vPing.textContent = vp.ping_ms != null ? `${vp.ping_ms}ms` : "--";
+      if (tier === "direct") vVerdict.textContent = `🌊 ${t.vvoDirect}`;
+      else if (tier === "normal") vVerdict.textContent = `🟡 ${t.vvoNormal}`;
+      else if (tier === "detour") vVerdict.textContent = `🔴 ${t.vvoDetour}`;
+      else if (tier === "timeout") vVerdict.textContent = t.vvoTimeout;
+      else vVerdict.textContent = t.vvoChecking;
+
+      // Auto-Safe switch
+      document.getElementById("autoSafeSwitch").checked = !!asInfo.enabled;
+      const asBadge = document.getElementById("autoSafeBadge");
+      if (asInfo.paused_by_game) {
+        asBadge.className = "ping-badge penalized";
+        asBadge.textContent = "PAUSED";
+      } else if (asInfo.enabled) {
+        asBadge.className = "ping-badge exempt";
+        asBadge.textContent = asInfo.game_running ? "CS2 ACTIVE" : "ARMED";
+      } else {
+        asBadge.className = "ping-badge neutral";
+        asBadge.textContent = "OFF";
+      }
       document.getElementById("statusMeta").textContent =
         banMode === "drop"
           ? `drop:${st.packets_dropped || 0} | del:${st.packets_delayed || 0}`
@@ -1229,6 +1334,19 @@
         document.getElementById("statusDot").className = "status-dot err";
         document.getElementById("statusText").textContent = tr().statusErr;
       }
+    }
+
+    async function probeVvoNow() {
+      const res = await api("POST", "/probe-vvo", {});
+      render(res.status);
+      showToast("Re-checking Vladivostok ping...");
+      setTimeout(refreshStatus, 2000);
+    }
+
+    async function toggleAutoSafe(enabled) {
+      const res = await api("POST", "/auto-safe", { enabled, save: true });
+      render(res.status);
+      showToast(enabled ? "Auto-Safe (cs2.exe): ON" : "Auto-Safe: OFF");
     }
 
     async function setBanMode(mode) {

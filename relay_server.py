@@ -25,6 +25,7 @@ import os
 import re
 import signal
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -123,7 +124,7 @@ def is_private_or_special_ipv4(ip_str: str) -> bool:
     return False
 
 
-APP_VERSION = "2.0.2-beta"
+APP_VERSION = "2.0.3-beta"
 
 
 def _norm_geo_name(name: str) -> str:
@@ -457,6 +458,13 @@ class GeoIPResolver:
         with self._lock:
             return len(self._cache)
 
+    def is_process_running(self, exe_name: str) -> bool:
+        target = exe_name.strip().lower()
+        if not target:
+            return False
+        with self._lock:
+            return target in self._running_names
+
     def stats(self) -> Dict[str, Any]:
         with self._lock:
             pos = sum(1 for e in self._cache.values() if e.info.is_positive)
@@ -777,6 +785,7 @@ class ProcessSocketMapper:
         self._tcp_ports: Dict[int, Tuple[int, str, float]] = {}
         self._udp_ports: Dict[int, Tuple[int, str, float]] = {}
         self._pid_names: Dict[int, str] = {}
+        self._running_names: Set[str] = set()
 
         self._stop_event = threading.Event()
         self._wake_event = threading.Event()
@@ -927,6 +936,7 @@ class ProcessSocketMapper:
         cutoff = now - self.cache_ttl_sec
         with self._lock:
             self._pid_names = pid_names
+            self._running_names = set(pid_names.values())
             for port, pid in tcp_rows:
                 name = pid_names.get(pid, "")
                 if name:
@@ -966,6 +976,13 @@ class ProcessSocketMapper:
         # Signal background thread to refresh immediately without blocking this packet.
         self._wake_event.set()
         return None, ""
+
+    def is_process_running(self, exe_name: str) -> bool:
+        target = exe_name.strip().lower()
+        if not target:
+            return False
+        with self._lock:
+            return target in self._running_names
 
     def stats(self) -> Dict[str, Any]:
         with self._lock:
@@ -1795,6 +1812,13 @@ class WinDivertInterceptor:
             flush=True,
         )
 
+    def is_process_running(self, exe_name: str) -> bool:
+        target = exe_name.strip().lower()
+        if not target:
+            return False
+        with self._lock:
+            return target in self._running_names
+
     def stats(self) -> Dict[str, Any]:
         with self._seen_lock:
             seen_count = len(self._logged_state)
@@ -2093,12 +2117,201 @@ class UpdateChecker:
             return dict(self._state)
 
 
+class VladivostokProbe:
+    """Background ICMP ping probe to Vladivostok server for route quality diagnostics."""
+
+    def __init__(self, probe_cfg: Dict[str, Any]) -> None:
+        self.enabled = bool(probe_cfg.get("enabled", True))
+        self.target_ip = str(probe_cfg.get("target_ip", "5.101.218.35")).strip()
+        self.interval_sec = max(15.0, float(probe_cfg.get("interval_sec", 60.0)))
+        self.timeout_ms = max(500, int(probe_cfg.get("timeout_ms", 1500)))
+
+        self._lock = threading.Lock()
+        self._stop_event = threading.Event()
+        self._wake_event = threading.Event()
+        self._state: Dict[str, Any] = {
+            "enabled": self.enabled,
+            "target_ip": self.target_ip,
+            "ping_ms": None,
+            "tier": "checking" if self.enabled else "disabled",
+            "checked_at": "",
+        }
+        self._thread: Optional[threading.Thread] = None
+        if self.enabled and self.target_ip:
+            self._thread = threading.Thread(
+                target=self._loop, name="vvo-probe", daemon=True
+            )
+            self._thread.start()
+
+    def trigger_now(self) -> None:
+        if self.enabled:
+            self._wake_event.set()
+
+    def _run_ping_once(self) -> Optional[int]:
+        if os.name != "nt":
+            return None
+        try:
+            creation_flags = 0x08000000  # CREATE_NO_WINDOW
+            proc = subprocess.run(
+                ["ping", "-n", "2", "-w", str(self.timeout_ms), self.target_ip],
+                capture_output=True,
+                timeout=max(4.0, (self.timeout_ms * 3) / 1000.0),
+                creationflags=creation_flags,
+            )
+            text = proc.stdout.decode("utf-8", errors="ignore")
+            # Match reply RTTs across English, Japanese, and other Windows locales.
+            samples: List[int] = []
+            for line in text.splitlines():
+                if self.target_ip not in line:
+                    continue
+                if "<1ms" in line.lower():
+                    samples.append(1)
+                    continue
+                m = re.search(r"[=<]\s*(\d+)\s*ms", line, re.IGNORECASE)
+                if m:
+                    samples.append(int(m.group(1)))
+            if samples:
+                return int(round(sum(samples) / len(samples)))
+        except Exception:
+            pass
+        return None
+
+    def _loop(self) -> None:
+        while not self._stop_event.is_set():
+            rtt = self._run_ping_once()
+            if rtt is None:
+                tier = "timeout"
+            elif rtt < 48:
+                tier = "direct"
+            elif rtt <= 115:
+                tier = "normal"
+            else:
+                tier = "detour"
+            with self._lock:
+                self._state["ping_ms"] = rtt
+                self._state["tier"] = tier
+                self._state["checked_at"] = time.strftime("%H:%M:%S")
+            self._wake_event.wait(timeout=self.interval_sec)
+            self._wake_event.clear()
+
+    def snapshot(self) -> Dict[str, Any]:
+        with self._lock:
+            return dict(self._state)
+
+    def stop(self) -> None:
+        self._stop_event.set()
+        self._wake_event.set()
+        if self._thread is not None:
+            self._thread.join(timeout=1.5)
+
+
+class AutoSafeWatcher:
+    """Optional background watcher that pauses filtering when cs2.exe is running (OFF by default)."""
+
+    def __init__(
+        self,
+        config: Dict[str, Any],
+        engine: PolicyEngine,
+        socket_mapper: ProcessSocketMapper,
+        save_fn: Callable[[], None],
+    ) -> None:
+        self._config = config
+        self._engine = engine
+        self._socket_mapper = socket_mapper
+        self._save_fn = save_fn
+        self._lock = threading.RLock()
+        self._stop_event = threading.Event()
+
+        self.enabled: bool = False
+        self.game_process: str = "cs2.exe"
+        self.game_running: bool = False
+        self.paused_by_game: bool = False
+        self._load_from_config()
+
+        self._thread = threading.Thread(
+            target=self._loop, name="auto-safe-watcher", daemon=True
+        )
+        self._thread.start()
+
+    def _load_from_config(self) -> None:
+        with self._lock:
+            acfg = self._config.get("auto_safe", {})
+            self.enabled = bool(acfg.get("enabled", False))
+            self.game_process = str(acfg.get("game_process", "cs2.exe")).strip().lower() or "cs2.exe"
+
+    def update(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        with self._lock:
+            acfg = self._config.setdefault(
+                "auto_safe", {"enabled": False, "game_process": "cs2.exe"}
+            )
+            if "enabled" in payload:
+                acfg["enabled"] = bool(payload["enabled"])
+            if "game_process" in payload:
+                gp = str(payload["game_process"]).strip().lower()
+                if gp:
+                    acfg["game_process"] = gp
+            self._load_from_config()
+            if not self.enabled:
+                self.paused_by_game = False
+            if payload.get("save"):
+                self._save_fn()
+            return self.snapshot()
+
+    def _loop(self) -> None:
+        while not self._stop_event.is_set():
+            with self._lock:
+                enabled = self.enabled
+                proc_name = self.game_process
+                was_paused = self.paused_by_game
+
+            running = self._socket_mapper.is_process_running(proc_name)
+            with self._lock:
+                self.game_running = running
+
+            if enabled:
+                if running and not was_paused and self._engine.global_enabled:
+                    self._engine.apply_toggle({"global_enabled": False, "save": False})
+                    with self._lock:
+                        self.paused_by_game = True
+                    print(
+                        f"\n{Ansi.BOLD}{Ansi.YELLOW}AUTO-SAFE:{Ansi.RESET} "
+                        f"{proc_name} detected -> filter paused (0 ms).\n",
+                        flush=True,
+                    )
+                elif not running and was_paused:
+                    self._engine.apply_toggle({"global_enabled": True, "save": False})
+                    with self._lock:
+                        self.paused_by_game = False
+                    print(
+                        f"\n{Ansi.BOLD}{Ansi.GREEN}AUTO-SAFE:{Ansi.RESET} "
+                        f"{proc_name} exited -> filter re-armed.\n",
+                        flush=True,
+                    )
+
+            self._stop_event.wait(timeout=1.0)
+
+    def snapshot(self) -> Dict[str, Any]:
+        with self._lock:
+            return {
+                "enabled": self.enabled,
+                "game_process": self.game_process,
+                "game_running": self.game_running,
+                "paused_by_game": self.paused_by_game,
+            }
+
+    def stop(self) -> None:
+        self._stop_event.set()
+        self._thread.join(timeout=1.5)
+
+
 def make_control_handler(
     engine: PolicyEngine,
     interceptor: WinDivertInterceptor,
     visual_ping: VisualPingDisplay,
     process_filter: ProcessFilter,
     updater: UpdateChecker,
+    vvo_probe: VladivostokProbe,
+    auto_safe: AutoSafeWatcher,
     expected_token: str,
 ) -> type[BaseHTTPRequestHandler]:
     class ControlHandler(BaseHTTPRequestHandler):
@@ -2135,6 +2348,8 @@ def make_control_handler(
             merged = dict(snap)
             merged.update(interceptor.stats())
             merged["update"] = updater.snapshot()
+            merged["vvo_probe"] = vvo_probe.snapshot()
+            merged["auto_safe"] = auto_safe.snapshot()
             return merged
 
         def do_GET(self) -> None:
@@ -2230,6 +2445,18 @@ def make_control_handler(
                         200,
                         {"ok": True, "status": self._full_status(snap)},
                     )
+                elif path == "/probe-vvo":
+                    vvo_probe.trigger_now()
+                    self._send_json(
+                        200,
+                        {"ok": True, "status": self._full_status(engine.status_snapshot())},
+                    )
+                elif path == "/auto-safe":
+                    auto_safe.update(payload)
+                    self._send_json(
+                        200,
+                        {"ok": True, "status": self._full_status(engine.status_snapshot())},
+                    )
                 elif path == "/config":
                     if "visual_ping" in payload and isinstance(payload["visual_ping"], dict):
                         visual_ping.replace_from_dict(payload["visual_ping"], save=False)
@@ -2263,13 +2490,24 @@ def run_server(config_path: str, open_ui: bool = False) -> None:
     visual_ping = VisualPingDisplay(engine.config, engine.save_to_disk)
     process_filter = ProcessFilter(engine.config, engine.save_to_disk)
     updater = UpdateChecker(config.get("updater", {}))
+    vvo_probe = VladivostokProbe(config.get("vvo_probe", {}))
     resolver = GeoIPResolver(config.get("geoip", {}))
     interceptor = WinDivertInterceptor(
         config, engine, resolver, visual_ping, process_filter
     )
+    auto_safe = AutoSafeWatcher(
+        engine.config, engine, interceptor.socket_mapper, engine.save_to_disk
+    )
 
     handler_cls = make_control_handler(
-        engine, interceptor, visual_ping, process_filter, updater, auth_token
+        engine,
+        interceptor,
+        visual_ping,
+        process_filter,
+        updater,
+        vvo_probe,
+        auto_safe,
+        auth_token,
     )
     try:
         http_server = ThreadingHTTPServer((ctrl_host, ctrl_port), handler_cls)
@@ -2352,6 +2590,8 @@ def run_server(config_path: str, open_ui: bool = False) -> None:
     except KeyboardInterrupt:
         pass
     finally:
+        auto_safe.stop()
+        vvo_probe.stop()
         interceptor.stop()
         http_server.shutdown()
         http_server.server_close()

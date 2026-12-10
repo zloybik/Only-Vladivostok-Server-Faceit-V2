@@ -95,6 +95,16 @@
     "refresh_interval_ms": 50,
     "cache_ttl_sec": 5.0
   },
+  "auto_safe": {
+    "enabled": false,
+    "game_process": "cs2.exe"
+  },
+  "vvo_probe": {
+    "enabled": true,
+    "target_ip": "5.101.218.35",
+    "interval_sec": 60,
+    "timeout_ms": 1500
+  },
   "bypass_cities": [
     "Vladivostok"
   ],
