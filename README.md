@@ -7,7 +7,7 @@
   </p>
   <p>
     <img src="https://img.shields.io/badge/status-BETA%20TEST-f59e0b?style=for-the-badge" alt="Beta Status" />
-    <img src="https://img.shields.io/badge/version-v2.0.3--beta-22c55e?style=for-the-badge" alt="Version" />
+    <img src="https://img.shields.io/badge/version-v2.0.4--beta-22c55e?style=for-the-badge" alt="Version" />
     <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-3b82f6?style=for-the-badge" alt="Windows" />
     <img src="https://img.shields.io/badge/UI-JA%20%2F%20EN-111111?style=for-the-badge" alt="JA / EN UI" />
   </p>
@@ -22,8 +22,8 @@
 
 > [!WARNING]
 > **BETA TEST NOTICE / ベータテスト中**
-> This tool is currently in **public beta (`v2.0.3-beta`)**. Features, UI, and GeoIP rules may change between updates. If you find any bugs or routing quirks, please open an Issue!
-> 本ツールは現在 **ベータテスト中（v2.0.3-beta）** です。不具合や気づいた点があれば Issue にてお知らせください。
+> This tool is currently in **public beta (`v2.0.4-beta`)**. Features, UI, and GeoIP rules may change between updates. If you find any bugs or routing quirks, please open an Issue!
+> 本ツールは現在 **ベータテスト中（v2.0.4-beta）** です。不具合や気づいた点があれば Issue にてお知らせください。
 
 ---
 
@@ -112,10 +112,10 @@ Run **`build_exe.bat`** — builds a clean `--onedir --noupx --uac-admin` packag
 
 ### クイックスタート
 
-1. **EXE 版（`PathfinderRelay-v2.0.3-beta-exe.zip`）**:
+1. **EXE 版（`PathfinderRelay-v2.0.4-beta-exe.zip`）**:
    - 解凍して **`PathfinderRelay.exe`** を実行します（管理者権限の確認で「はい」）。
    - 自動的にブラウザで **PATHFINDER Web UI**（`http://127.0.0.1:9090/`）が開きます。
-2. **`start.bat`（ソース）版（`PathfinderRelay-v2.0.3-beta-source.zip`）**:
+2. **`start.bat`（ソース）版（`PathfinderRelay-v2.0.4-beta-source.zip`）**:
    - Python 3.9+ が入っていれば **`start.bat`** をダブルクリックするだけです（管理者権限取得・パッケージ導入・`GeoLite2-City.mmdb` 取得・UI 起動まで自動）。
 
 ### 使い方
