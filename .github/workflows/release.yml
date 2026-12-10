@@ -1,9 +1,6 @@
 name: Build and Release PathfinderRelay
 
 on:
-  push:
-    tags:
-      - "v*"
   workflow_dispatch:
     inputs:
       tag:

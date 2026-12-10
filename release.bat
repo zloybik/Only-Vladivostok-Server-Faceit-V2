@@ -4,7 +4,7 @@ chcp 65001 >nul
 cd /d "%~dp0"
 
 echo ========================================================
-echo   PATHFINDER - Automated GitHub Release Helper
+echo   PATHFINDER - Local Release Builder & Publisher
 echo ========================================================
 echo.
 
@@ -34,24 +34,22 @@ if not defined PY_EXE (
     exit /b 1
 )
 
-:: [1/4] Pre-flight syntax and JSON checks
-echo [1/4] Running syntax and config checks...
+:: [1/5] Syntax and JSON checks
+echo [1/5] Running syntax and config checks...
 "%PY_EXE%" -m py_compile relay_server.py pc_ctl.py
 if errorlevel 1 (
-    echo [ERROR] Python syntax check failed! Aborting release.
+    echo [ERROR] Python syntax check failed!
     pause
     exit /b 1
 )
 "%PY_EXE%" -m json.tool config.json >nul
 if errorlevel 1 (
-    echo [ERROR] config.json is not valid JSON! Aborting release.
+    echo [ERROR] config.json is not valid JSON!
     pause
     exit /b 1
 )
-echo       OK: relay_server.py, pc_ctl.py, config.json are valid.
-echo.
 
-:: Read current APP_VERSION from relay_server.py without parentheses inside FOR
+:: Read current APP_VERSION from relay_server.py
 set "APP_VER="
 for /f "tokens=2 delims==" %%V in ('findstr /b "APP_VERSION" relay_server.py') do set "APP_VER=%%V"
 if defined APP_VER (
@@ -61,81 +59,84 @@ if defined APP_VER (
 if not defined APP_VER set "APP_VER=2.0.3-beta"
 set "DEFAULT_TAG=v!APP_VER!"
 
-echo Current APP_VERSION in code: !APP_VER!
+echo Current APP_VERSION: !APP_VER!
 set "REL_TAG="
-set /p "REL_TAG=Release tag to publish [Enter = !DEFAULT_TAG!]: "
+set /p "REL_TAG=Release tag [Enter = !DEFAULT_TAG!]: "
 if not defined REL_TAG set "REL_TAG=!DEFAULT_TAG!"
-
-:: Ensure tag starts with v
 if /i not "!REL_TAG:~0,1!"=="v" set "REL_TAG=v!REL_TAG!"
 
 echo.
-echo [2/4] Checking git status...
-"%GIT_EXE%" status -s
-echo.
+echo [2/5] Building PathfinderRelay.exe locally...
+set "BUILD_DIST=release_build\dist_!REL_TAG!"
+set "BUILD_WORK=release_build\work_!REL_TAG!"
+if exist "!BUILD_DIST!" rmdir /s /q "!BUILD_DIST!" >nul 2>&1
+if exist "!BUILD_WORK!" rmdir /s /q "!BUILD_WORK!" >nul 2>&1
 
-set "HAS_CHANGES="
-for /f "delims=" %%S in ('"%GIT_EXE%" status --porcelain') do set "HAS_CHANGES=1"
+"%PY_EXE%" -m PyInstaller ^
+    --noconfirm ^
+    --clean ^
+    --onedir ^
+    --noupx ^
+    --uac-admin ^
+    --icon "pathfinder.ico" ^
+    --name PathfinderRelay ^
+    --distpath "!BUILD_DIST!" ^
+    --workpath "!BUILD_WORK!" ^
+    --collect-all pydivert ^
+    --collect-all geoip2 ^
+    --collect-all maxminddb ^
+    relay_server.py
 
-if defined HAS_CHANGES (
-    set "DO_COMMIT="
-    set /p "DO_COMMIT=Uncommitted changes detected. Commit all tracked changes now? [Y/n]: "
-    if /i not "!DO_COMMIT!"=="n" (
-        set "COMMIT_MSG="
-        set /p "COMMIT_MSG=Commit message [Enter = Release !REL_TAG!]: "
-        if not defined COMMIT_MSG set "COMMIT_MSG=Release !REL_TAG!"
-        "%GIT_EXE%" add -u
-        "%GIT_EXE%" commit -m "!COMMIT_MSG!"
-    )
+if errorlevel 1 (
+    echo [ERROR] PyInstaller build failed!
+    pause
+    exit /b 1
 )
 
 echo.
-echo [3/4] Pushing main branch to GitHub...
+echo [3/5] Packaging EXE + Source ZIP archives...
+set "OUT_APP=!BUILD_DIST!\PathfinderRelay"
+copy /y "config.json" "!OUT_APP!\config.json" >nul
+copy /y "ui.html" "!OUT_APP!\ui.html" >nul
+copy /y "pathfinder-upper.png" "!OUT_APP!\pathfinder-upper.png" >nul
+if exist "GeoLite2-City.mmdb" copy /y "GeoLite2-City.mmdb" "!OUT_APP!\GeoLite2-City.mmdb" >nul
+
+if not exist "release_out" mkdir "release_out"
+set "EXE_ZIP=release_out\PathfinderRelay-!REL_TAG!-exe.zip"
+set "SRC_ZIP=release_out\PathfinderRelay-!REL_TAG!-source.zip"
+
+powershell -NoProfile -Command "Compress-Archive -Path '!OUT_APP!\*' -DestinationPath '!EXE_ZIP!' -Force"
+powershell -NoProfile -Command "Compress-Archive -Path @('relay_server.py','pc_ctl.py','config.json','ui.html','pathfinder-upper.png','pathfinder.ico','start.bat','README.md','LICENSE') -DestinationPath '!SRC_ZIP!' -Force"
+
+if not exist "!EXE_ZIP!" (
+    echo [ERROR] Failed to create !EXE_ZIP!
+    pause
+    exit /b 1
+)
+echo       Created: !EXE_ZIP!
+echo       Created: !SRC_ZIP!
+
+echo.
+echo [4/5] Pushing main branch and tag !REL_TAG!...
 "%GIT_EXE%" push origin main
-if errorlevel 1 (
-    echo [ERROR] git push origin main failed!
-    pause
-    exit /b 1
-)
+"%GIT_EXE%" tag -f "!REL_TAG!"
+"%GIT_EXE%" push -f origin "!REL_TAG!"
 
 echo.
-echo [4/4] Creating and pushing tag !REL_TAG!...
-"%GIT_EXE%" rev-parse -q --verify "refs/tags/!REL_TAG!" >nul 2>&1
-if %errorlevel%==0 (
-    echo [WARN] Tag !REL_TAG! already exists locally.
-    set "FORCE_TAG="
-    set /p "FORCE_TAG=Force-move tag !REL_TAG! to current HEAD and re-run release? [y/N]: "
-    if /i "!FORCE_TAG!"=="y" (
-        "%GIT_EXE%" tag -f "!REL_TAG!"
-        "%GIT_EXE%" push -f origin "!REL_TAG!"
-    ) else (
-        echo Aborted by user.
-        pause
-        exit /b 0
-    )
-) else (
-    "%GIT_EXE%" tag "!REL_TAG!"
-    "%GIT_EXE%" push origin "!REL_TAG!"
+echo [5/5] Copying RELEASE_NOTES.md to clipboard and opening Release page...
+if exist "RELEASE_NOTES.md" (
+    powershell -NoProfile -Command "Get-Content -Raw -Encoding UTF8 'RELEASE_NOTES.md' | Set-Clipboard"
+    echo       RELEASE_NOTES.md copied to clipboard! Just press Ctrl+V on GitHub.
 )
 
-if errorlevel 1 (
-    echo [ERROR] Failed to push tag !REL_TAG!.
-    pause
-    exit /b 1
-)
+start "" explorer "%CD%\release_out"
+start "" "https://github.com/zloybik/Only-Vladivostok-Server-Faceit-V2/releases/new?tag=!REL_TAG!&title=!REL_TAG!"
 
 echo.
 echo ========================================================
-echo   DONE! Tag !REL_TAG! pushed to GitHub.
-echo   GitHub Actions is now building the EXE + Source ZIPs.
-echo.
-echo   Actions : https://github.com/zloybik/Only-Vladivostok-Server-Faceit-V2/actions
-echo   Releases: https://github.com/zloybik/Only-Vladivostok-Server-Faceit-V2/releases
+echo   READY!
+echo   1. Press Ctrl+V in the GitHub release description box.
+echo   2. Drag both ZIP files from the opened folder.
+echo   3. Click "Publish release".
 echo ========================================================
-echo.
-set "OPEN_WEB="
-set /p "OPEN_WEB=Open GitHub Actions page in browser? [Y/n]: "
-if /i not "!OPEN_WEB!"=="n" (
-    start "" "https://github.com/zloybik/Only-Vladivostok-Server-Faceit-V2/actions"
-)
 pause
