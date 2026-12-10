@@ -334,7 +334,9 @@
     .vvo-bar.direct { border-color: rgba(74, 222, 128, 0.35); }
     .vvo-bar.normal { border-color: rgba(250, 204, 21, 0.35); }
     .vvo-bar.detour { border-color: rgba(248, 113, 113, 0.45); background: rgba(248, 113, 113, 0.06); }
-    .vvo-left { display: flex; align-items: center; gap: 6px; min-width: 0; }
+    .vvo-left { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+    .vvo-pings { display: flex; align-items: center; gap: 6px; font-size: 10.5px; }
+    .vvo-sep { color: #444; }
     .vvo-ping { font-family: monospace; font-weight: 800; color: #fff; }
     .vvo-verdict { color: #aaa; font-size: 10px; }
     .vvo-bar.direct .vvo-verdict { color: var(--green); }
@@ -777,16 +779,19 @@
       <span id="statusMeta" style="color:#888; font-family:monospace; font-size:10px;">127.0.0.1:9090</span>
     </div>
 
-    <!-- Vladivostok Route Diagnostic bar -->
+    <!-- Vladivostok & Novosibirsk Route Diagnostic bar -->
     <div id="vvoBar" class="vvo-bar">
       <div class="vvo-left">
-        <span id="vvoLabel" style="color:#888; font-weight:700;">VVO</span>
-        <span id="vvoPing" class="vvo-ping">...</span>
+        <div class="vvo-pings">
+          <span><span id="vvoLabel" style="color:#888; font-weight:700;">VVO</span> <span id="vvoPing" class="vvo-ping">...</span></span>
+          <span class="vvo-sep">|</span>
+          <span><span style="color:#888; font-weight:700;">NSK</span> <span id="nskPing" class="vvo-ping">...</span></span>
+        </div>
         <span id="vvoVerdict" class="vvo-verdict">Checking route...</span>
       </div>
       <div class="vvo-actions">
         <button type="button" id="btnTraceVvo" class="vvo-refresh" title="Run GeoIP tracert to Vladivostok" onclick="traceVvoNow()">Trace</button>
-        <button type="button" class="vvo-refresh" title="Re-check Vladivostok ping" onclick="probeVvoNow()">↻</button>
+        <button type="button" class="vvo-refresh" title="Re-check VVO & NSK ping" onclick="probeVvoNow()">↻</button>
       </div>
     </div>
     <div id="traceBox" class="trace-box">
@@ -1004,9 +1009,10 @@
 
     <!-- Footer -->
     <div class="footer">
-      <div style="display:flex; align-items:center; gap:6px;">
+      <div style="display:flex; align-items:center; gap:5px;">
         <span id="footerMmdb">MMDB: loading...</span>
         <button type="button" id="btnUpdateDb" class="mini-btn" onclick="updateGeoDb()">Update DB</button>
+        <button type="button" id="btnCopyDebug" class="mini-btn" title="Copy diagnostic report for bug reports" onclick="copyDebugInfo()">Debug</button>
       </div>
       <a id="footerRepo" href="https://github.com/zloybik/Only-Vladivostok-Server-Faceit-V2" target="_blank" rel="noopener">v2.0.3-beta | GitHub</a>
     </div>
@@ -1267,14 +1273,22 @@
           : (banMode === "drop" ? `${t.statusActive} (DROP 100%)` : `${t.statusActive} (+${st.extra_delay_ms}ms)`);
       }
 
-      // Vladivostok route probe bar
+      // Vladivostok & Novosibirsk route probe bar
       const vp = st.vvo_probe || {};
       const vBar = document.getElementById("vvoBar");
       const vPing = document.getElementById("vvoPing");
+      const nPing = document.getElementById("nskPing");
       const vVerdict = document.getElementById("vvoVerdict");
       const tier = vp.tier || "checking";
       vBar.className = "vvo-bar " + (["direct", "normal", "detour"].includes(tier) ? tier : "");
       vPing.textContent = vp.ping_ms != null ? `${vp.ping_ms}ms` : "--";
+      if (vp.nsk_ping_ms != null) {
+        nPing.textContent = `${vp.nsk_ping_ms}ms`;
+        nPing.style.color = vp.nsk_ping_ms < 95 ? "var(--green)" : (vp.nsk_ping_ms <= 145 ? "var(--yellow)" : "var(--red)");
+      } else {
+        nPing.textContent = "--";
+        nPing.style.color = "#888";
+      }
       if (tier === "direct") vVerdict.textContent = `🌊 ${t.vvoDirect}`;
       else if (tier === "normal") vVerdict.textContent = `🟡 ${t.vvoNormal}`;
       else if (tier === "detour") vVerdict.textContent = `🔴 ${t.vvoDetour}`;
@@ -1630,6 +1644,45 @@
         return;
       }
       await retraceBothNow();
+    }
+
+    async function copyDebugInfo() {
+      const st = latestStatus || {};
+      const vp = st.vvo_probe || {};
+      const pf = st.process_filter || {};
+      const asInfo = st.auto_safe || {};
+      const upd = st.update || {};
+      const peers = (st.telemetry_peers || []).slice(0, 10);
+      const peerLines = peers.map(p =>
+        `  - ${p.ip} | ${p.location} | rtt=${p.measured_rtt_ms != null ? Math.round(p.measured_rtt_ms) + "ms" : "-"} | delay=+${p.real_delay_ms || 0}ms`
+      ).join("\n");
+
+      const report = [
+        `=== PATHFINDER Debug Report ===`,
+        `Version     : v${upd.current_version || "2.0.3-beta"}`,
+        `Status      : ${st.global_enabled ? "ACTIVE" : "OFF"} | BanMode=${(st.ban_mode || "delay").toUpperCase()} (+${st.extra_delay_ms || 0}ms, ${st.delay_direction || "outbound"})`,
+        `Auto-Safe   : enabled=${!!asInfo.enabled}, cs2_running=${!!asInfo.game_running}, paused=${!!asInfo.paused_by_game}`,
+        `GeoIP MMDB  : loaded=${!!st.mmdb_loaded}, build=${st.mmdb_build_date || "N/A"}, cached_ips=${st.cached_ips || 0}`,
+        `Route Probe : VVO_Main=${vp.ping_ms != null ? vp.ping_ms + "ms" : "N/A"} (${vp.target_ip || "5.101.218.35"}) | VVO_Alt=${vp.compare_ping_ms != null ? vp.compare_ping_ms + "ms" : "N/A"} (${vp.compare_ip || "5.101.218.160"}) | NSK=${vp.nsk_ping_ms != null ? vp.nsk_ping_ms + "ms" : "N/A"} (${vp.nsk_ip || "146.185.199.1"}) | tier=${vp.tier || "unknown"}`,
+        `Bypass      : cities=[${(st.bypass_cities || []).join(", ")}]`,
+        `Banned      : cities=[${(st.delayed_rules?.cities || []).join(", ")}] | countries=${(st.delayed_rules?.countries || []).length}`,
+        `Proc Filter : enabled=${!!pf.enabled}, targets=[${(pf.target_processes || []).join(", ")}]`,
+        `Packets     : dropped=${st.packets_dropped || 0}, delayed=${st.packets_delayed || 0}, bypassed=${st.packets_bypassed_process || 0}, held=${st.held_packets || 0}, sockets=${st.cached_tcp_sockets || 0}/${st.cached_udp_sockets || 0}`,
+        `Recent Peers (top ${peers.length}):`,
+        peerLines || "  (none)"
+      ].join("\n");
+
+      try {
+        await navigator.clipboard.writeText(report);
+      } catch (e) {
+        const ta = document.createElement("textarea");
+        ta.value = report;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+      }
+      showToast(currentLang === "ja" ? "デバッグ情報をコピーしました！" : "Copied debug report!");
     }
 
     async function updateGeoDb() {

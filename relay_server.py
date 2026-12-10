@@ -2210,6 +2210,7 @@ class VladivostokProbe:
         self.enabled = bool(probe_cfg.get("enabled", True))
         self.target_ip = str(probe_cfg.get("target_ip", "5.101.218.35")).strip()
         self.compare_ip = str(probe_cfg.get("compare_ip", "5.101.218.160")).strip()
+        self.nsk_ip = str(probe_cfg.get("nsk_ip", "146.185.199.1")).strip()
         self.interval_sec = max(15.0, float(probe_cfg.get("interval_sec", 60.0)))
         self.timeout_ms = max(500, int(probe_cfg.get("timeout_ms", 1500)))
         self._resolver = resolver
@@ -2221,8 +2222,10 @@ class VladivostokProbe:
             "enabled": self.enabled,
             "target_ip": self.target_ip,
             "compare_ip": self.compare_ip,
+            "nsk_ip": self.nsk_ip,
             "ping_ms": None,
             "compare_ping_ms": None,
+            "nsk_ping_ms": None,
             "tier": "checking" if self.enabled else "disabled",
             "checked_at": "",
             "trace_running": False,
@@ -2464,6 +2467,7 @@ class VladivostokProbe:
         while not self._stop_event.is_set():
             rtt = self._run_ping_once(self.target_ip)
             comp_rtt = self._run_ping_once(self.compare_ip) if self.compare_ip else None
+            nsk_rtt = self._run_ping_once(self.nsk_ip) if self.nsk_ip else None
             if rtt is None:
                 tier = "timeout"
             elif rtt < 48:
@@ -2475,6 +2479,7 @@ class VladivostokProbe:
             with self._lock:
                 self._state["ping_ms"] = rtt
                 self._state["compare_ping_ms"] = comp_rtt
+                self._state["nsk_ping_ms"] = nsk_rtt
                 self._state["tier"] = tier
                 self._state["checked_at"] = time.strftime("%H:%M:%S")
             self._wake_event.wait(timeout=self.interval_sec)
