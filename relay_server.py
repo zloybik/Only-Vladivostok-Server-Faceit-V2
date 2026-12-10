@@ -2118,13 +2118,14 @@ class UpdateChecker:
 
 
 class VladivostokProbe:
-    """Background ICMP ping probe to Vladivostok server for route quality diagnostics."""
+    """Background ICMP ping + on-demand GeoIP tracert diagnostic to Vladivostok."""
 
-    def __init__(self, probe_cfg: Dict[str, Any]) -> None:
+    def __init__(self, probe_cfg: Dict[str, Any], resolver: GeoIPResolver) -> None:
         self.enabled = bool(probe_cfg.get("enabled", True))
         self.target_ip = str(probe_cfg.get("target_ip", "5.101.218.35")).strip()
         self.interval_sec = max(15.0, float(probe_cfg.get("interval_sec", 60.0)))
         self.timeout_ms = max(500, int(probe_cfg.get("timeout_ms", 1500)))
+        self._resolver = resolver
 
         self._lock = threading.Lock()
         self._stop_event = threading.Event()
@@ -2135,6 +2136,9 @@ class VladivostokProbe:
             "ping_ms": None,
             "tier": "checking" if self.enabled else "disabled",
             "checked_at": "",
+            "trace_running": False,
+            "trace_summary": "",
+            "trace_hops": [],
         }
         self._thread: Optional[threading.Thread] = None
         if self.enabled and self.target_ip:
@@ -2146,6 +2150,108 @@ class VladivostokProbe:
     def trigger_now(self) -> None:
         if self.enabled:
             self._wake_event.set()
+
+    def trigger_trace(self) -> None:
+        if not self.target_ip:
+            return
+        with self._lock:
+            if self._state["trace_running"]:
+                return
+            self._state["trace_running"] = True
+            self._state["trace_summary"] = "Tracing route..."
+            self._state["trace_hops"] = []
+        threading.Thread(
+            target=self._trace_worker, name="vvo-tracert", daemon=True
+        ).start()
+
+    def _trace_worker(self) -> None:
+        hops: List[Dict[str, Any]] = []
+        summary = "Trace failed"
+        try:
+            if os.name != "nt":
+                summary = "Windows only"
+                return
+            creation_flags = 0x08000000  # CREATE_NO_WINDOW
+            proc = subprocess.Popen(
+                ["tracert", "-d", "-h", "18", "-w", "600", self.target_ip],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                creationflags=creation_flags,
+            )
+            assert proc.stdout is not None
+            prev_rtt: Optional[int] = None
+            detour_countries: List[str] = []
+            max_jump = 0
+            max_jump_hop = 0
+
+            for raw_line in proc.stdout:
+                if self._stop_event.is_set():
+                    proc.terminate()
+                    break
+                line = raw_line.decode("utf-8", errors="ignore").strip()
+                m_hop = re.match(r"^(\d+)\s+(.+)$", line)
+                if not m_hop:
+                    continue
+                hop_num = int(m_hop.group(1))
+                rest = m_hop.group(2)
+                ip_match = re.search(r"(\d{1,3}(?:\.\d{1,3}){3})", rest)
+                hop_ip = ip_match.group(1) if ip_match else "*"
+
+                rtts: List[int] = []
+                for tok in re.findall(r"(<\s*1|\d+)\s*ms", rest, re.IGNORECASE):
+                    rtts.append(1 if "<" in tok else int(tok))
+                avg_rtt = int(round(sum(rtts) / len(rtts))) if rtts else None
+
+                loc = "Timeout"
+                if hop_ip != "*":
+                    if is_private_or_special_ipv4(hop_ip):
+                        loc = "LAN / Carrier"
+                    else:
+                        geo = self._resolver.lookup(hop_ip)
+                        loc = geo.display() if geo is not None else "Resolving..."
+                        if geo is not None and geo.has_country:
+                            c_low = _norm_geo_name(geo.country)
+                            if c_low not in ("japan", "russia", "south korea", "korea"):
+                                if geo.country not in detour_countries:
+                                    detour_countries.append(geo.country)
+
+                if avg_rtt is not None and prev_rtt is not None:
+                    jump = avg_rtt - prev_rtt
+                    if jump > max_jump:
+                        max_jump = jump
+                        max_jump_hop = hop_num
+                if avg_rtt is not None:
+                    prev_rtt = avg_rtt
+
+                hops.append(
+                    {
+                        "hop": hop_num,
+                        "ip": hop_ip,
+                        "rtt_ms": avg_rtt,
+                        "location": loc,
+                    }
+                )
+                with self._lock:
+                    self._state["trace_hops"] = list(hops)
+
+            proc.wait(timeout=5.0)
+            if detour_countries:
+                summary = f"Detour via {', '.join(detour_countries[:3])} -> Use ExitLag"
+            elif max_jump >= 90:
+                summary = f"Large +{max_jump}ms jump at hop #{max_jump_hop} -> Use ExitLag"
+            elif prev_rtt is not None and prev_rtt < 48:
+                summary = f"Direct route ({prev_rtt}ms, {len(hops)} hops)"
+            elif prev_rtt is not None:
+                summary = f"Route finished ({prev_rtt}ms, {len(hops)} hops)"
+            else:
+                summary = f"Completed ({len(hops)} hops)"
+        except Exception as exc:
+            summary = f"Trace error: {exc}"
+        finally:
+            with self._lock:
+                self._state["trace_running"] = False
+                self._state["trace_summary"] = summary
+                self._state["trace_hops"] = list(hops)
 
     def _run_ping_once(self) -> Optional[int]:
         if os.name != "nt":
@@ -2451,6 +2557,12 @@ def make_control_handler(
                         200,
                         {"ok": True, "status": self._full_status(engine.status_snapshot())},
                     )
+                elif path == "/trace-vvo":
+                    vvo_probe.trigger_trace()
+                    self._send_json(
+                        200,
+                        {"ok": True, "status": self._full_status(engine.status_snapshot())},
+                    )
                 elif path == "/auto-safe":
                     auto_safe.update(payload)
                     self._send_json(
@@ -2490,8 +2602,8 @@ def run_server(config_path: str, open_ui: bool = False) -> None:
     visual_ping = VisualPingDisplay(engine.config, engine.save_to_disk)
     process_filter = ProcessFilter(engine.config, engine.save_to_disk)
     updater = UpdateChecker(config.get("updater", {}))
-    vvo_probe = VladivostokProbe(config.get("vvo_probe", {}))
     resolver = GeoIPResolver(config.get("geoip", {}))
+    vvo_probe = VladivostokProbe(config.get("vvo_probe", {}), resolver)
     interceptor = WinDivertInterceptor(
         config, engine, resolver, visual_ping, process_filter
     )

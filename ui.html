@@ -351,6 +351,39 @@
     }
     .vvo-refresh:hover { color: #fff; border-color: #666; }
 
+    .vvo-actions { display: flex; align-items: center; gap: 4px; }
+    .trace-box {
+      display: none;
+      background: #131313;
+      border: 1px solid #2b2b2b;
+      border-radius: 5px;
+      padding: 8px 10px;
+      margin-bottom: 10px;
+      font-size: 10px;
+      font-family: monospace;
+    }
+    .trace-box.open { display: block; }
+    .trace-summary {
+      font-family: inherit;
+      font-weight: 700;
+      color: var(--yellow);
+      margin-bottom: 6px;
+      font-size: 10.5px;
+    }
+    .trace-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 2px 0;
+      border-bottom: 1px solid #1f1f1f;
+      color: #ccc;
+    }
+    .trace-row:last-child { border-bottom: none; }
+    .trace-hop { color: #666; width: 20px; flex-shrink: 0; }
+    .trace-ip { color: #eee; width: 105px; flex-shrink: 0; }
+    .trace-loc { color: #9ca3af; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .trace-rtt { color: #fff; font-weight: 700; text-align: right; width: 44px; flex-shrink: 0; }
+
     .status-box {
       background: #141414;
       border: 1px solid #2a2a2a;
@@ -697,7 +730,14 @@
         <span id="vvoPing" class="vvo-ping">...</span>
         <span id="vvoVerdict" class="vvo-verdict">Checking route...</span>
       </div>
-      <button type="button" class="vvo-refresh" title="Re-check Vladivostok ping" onclick="probeVvoNow()">↻</button>
+      <div class="vvo-actions">
+        <button type="button" id="btnTraceVvo" class="vvo-refresh" title="Run GeoIP tracert to Vladivostok" onclick="traceVvoNow()">Trace</button>
+        <button type="button" class="vvo-refresh" title="Re-check Vladivostok ping" onclick="probeVvoNow()">↻</button>
+      </div>
+    </div>
+    <div id="traceBox" class="trace-box">
+      <div id="traceSummary" class="trace-summary"></div>
+      <div id="traceHops"></div>
     </div>
 
     <!-- Tabs -->
@@ -1167,6 +1207,30 @@
       else if (tier === "timeout") vVerdict.textContent = t.vvoTimeout;
       else vVerdict.textContent = t.vvoChecking;
 
+      // Tracert panel
+      const tBtn = document.getElementById("btnTraceVvo");
+      tBtn.textContent = vp.trace_running ? "..." : "Trace";
+      const tBox = document.getElementById("traceBox");
+      const hops = vp.trace_hops || [];
+      if (vp.trace_running || hops.length > 0 || vp.trace_summary) {
+        if (window._tracePanelOpen) {
+          tBox.classList.add("open");
+          document.getElementById("traceSummary").textContent = vp.trace_summary || "Tracing...";
+          document.getElementById("traceHops").innerHTML = hops.map(h => {
+            const rttStr = h.rtt_ms != null ? `${h.rtt_ms}ms` : "*";
+            const rttColor = h.rtt_ms != null && h.rtt_ms >= 120 ? "color:var(--red);" : "";
+            return `
+              <div class="trace-row">
+                <span class="trace-hop">${h.hop}.</span>
+                <span class="trace-ip">${h.ip}</span>
+                <span class="trace-loc">${h.location}</span>
+                <span class="trace-rtt" style="${rttColor}">${rttStr}</span>
+              </div>
+            `;
+          }).join("");
+        }
+      }
+
       // Auto-Safe switch
       document.getElementById("autoSafeSwitch").checked = !!asInfo.enabled;
       const asBadge = document.getElementById("autoSafeBadge");
@@ -1334,6 +1398,20 @@
         document.getElementById("statusDot").className = "status-dot err";
         document.getElementById("statusText").textContent = tr().statusErr;
       }
+    }
+
+    async function traceVvoNow() {
+      const tBox = document.getElementById("traceBox");
+      if (window._tracePanelOpen && !(latestStatus?.vvo_probe?.trace_running)) {
+        window._tracePanelOpen = false;
+        tBox.classList.remove("open");
+        return;
+      }
+      window._tracePanelOpen = true;
+      tBox.classList.add("open");
+      const res = await api("POST", "/trace-vvo", {});
+      render(res.status);
+      showToast("Running GeoIP tracert to Vladivostok...");
     }
 
     async function probeVvoNow() {
