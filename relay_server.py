@@ -2215,6 +2215,8 @@ class VladivostokProbe:
             "tier": "checking" if self.enabled else "disabled",
             "checked_at": "",
             "trace_running": False,
+            "trace_target": "main",
+            "trace_target_ip": self.target_ip,
             "trace_summary": "",
             "trace_hops": [],
             "trace_details": {},
@@ -2230,21 +2232,25 @@ class VladivostokProbe:
         if self.enabled:
             self._wake_event.set()
 
-    def trigger_trace(self) -> None:
-        if not self.target_ip:
+    def trigger_trace(self, which: str = "main") -> None:
+        sel = "alt" if str(which).strip().lower() == "alt" and self.compare_ip else "main"
+        dest_ip = self.compare_ip if sel == "alt" else self.target_ip
+        if not dest_ip:
             return
         with self._lock:
             if self._state["trace_running"]:
                 return
             self._state["trace_running"] = True
-            self._state["trace_summary"] = "Tracing route..."
+            self._state["trace_target"] = sel
+            self._state["trace_target_ip"] = dest_ip
+            self._state["trace_summary"] = f"Tracing {sel.upper()} ({dest_ip})..."
             self._state["trace_hops"] = []
             self._state["trace_details"] = {}
         threading.Thread(
-            target=self._trace_worker, name="vvo-tracert", daemon=True
+            target=self._trace_worker, args=(sel, dest_ip), name="vvo-tracert", daemon=True
         ).start()
 
-    def _trace_worker(self) -> None:
+    def _trace_worker(self, sel: str, dest_ip: str) -> None:
         hops: List[Dict[str, Any]] = []
         summary = "Trace failed"
         details: Dict[str, Any] = {}
@@ -2260,7 +2266,7 @@ class VladivostokProbe:
 
             creation_flags = 0x08000000  # CREATE_NO_WINDOW
             proc = subprocess.Popen(
-                ["tracert", "-d", "-h", "20", "-w", "600", self.target_ip],
+                ["tracert", "-d", "-h", "20", "-w", "600", dest_ip],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 creationflags=creation_flags,
@@ -2334,7 +2340,7 @@ class VladivostokProbe:
                     self._state["trace_hops"] = list(hops)
 
                 # Stop cleanly once target IP is reached (avoids duplicate final hops).
-                if hop_ip == self.target_ip:
+                if hop_ip == dest_ip:
                     try:
                         proc.terminate()
                     except Exception:
@@ -2370,7 +2376,8 @@ class VladivostokProbe:
                 "max_jump_ip": max_jump_ip,
                 "final_rtt_ms": prev_rtt,
                 "hop_count": len(hops),
-                "target_ip": self.target_ip,
+                "trace_target": sel,
+                "target_ip": dest_ip,
                 "compare_ip": self.compare_ip,
                 "compare_ping_ms": comp_rtt,
             }
@@ -2564,6 +2571,8 @@ class VladivostokProbe:
             "tier": "checking" if self.enabled else "disabled",
             "checked_at": "",
             "trace_running": False,
+            "trace_target": "main",
+            "trace_target_ip": self.target_ip,
             "trace_summary": "",
             "trace_hops": [],
             "trace_details": {},
@@ -2579,21 +2588,25 @@ class VladivostokProbe:
         if self.enabled:
             self._wake_event.set()
 
-    def trigger_trace(self) -> None:
-        if not self.target_ip:
+    def trigger_trace(self, which: str = "main") -> None:
+        sel = "alt" if str(which).strip().lower() == "alt" and self.compare_ip else "main"
+        dest_ip = self.compare_ip if sel == "alt" else self.target_ip
+        if not dest_ip:
             return
         with self._lock:
             if self._state["trace_running"]:
                 return
             self._state["trace_running"] = True
-            self._state["trace_summary"] = "Tracing route..."
+            self._state["trace_target"] = sel
+            self._state["trace_target_ip"] = dest_ip
+            self._state["trace_summary"] = f"Tracing {sel.upper()} ({dest_ip})..."
             self._state["trace_hops"] = []
             self._state["trace_details"] = {}
         threading.Thread(
-            target=self._trace_worker, name="vvo-tracert", daemon=True
+            target=self._trace_worker, args=(sel, dest_ip), name="vvo-tracert", daemon=True
         ).start()
 
-    def _trace_worker(self) -> None:
+    def _trace_worker(self, sel: str, dest_ip: str) -> None:
         hops: List[Dict[str, Any]] = []
         summary = "Trace failed"
         details: Dict[str, Any] = {}
@@ -2609,7 +2622,7 @@ class VladivostokProbe:
 
             creation_flags = 0x08000000  # CREATE_NO_WINDOW
             proc = subprocess.Popen(
-                ["tracert", "-d", "-h", "20", "-w", "600", self.target_ip],
+                ["tracert", "-d", "-h", "20", "-w", "600", dest_ip],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 creationflags=creation_flags,
@@ -2683,7 +2696,7 @@ class VladivostokProbe:
                     self._state["trace_hops"] = list(hops)
 
                 # Stop cleanly once target IP is reached (avoids duplicate final hops).
-                if hop_ip == self.target_ip:
+                if hop_ip == dest_ip:
                     try:
                         proc.terminate()
                     except Exception:
@@ -2719,7 +2732,8 @@ class VladivostokProbe:
                 "max_jump_ip": max_jump_ip,
                 "final_rtt_ms": prev_rtt,
                 "hop_count": len(hops),
-                "target_ip": self.target_ip,
+                "trace_target": sel,
+                "target_ip": dest_ip,
                 "compare_ip": self.compare_ip,
                 "compare_ping_ms": comp_rtt,
             }
@@ -3038,7 +3052,8 @@ def make_control_handler(
                         {"ok": True, "status": self._full_status(engine.status_snapshot())},
                     )
                 elif path == "/trace-vvo":
-                    vvo_probe.trigger_trace()
+                    which = str(payload.get("target", "main")).strip().lower()
+                    vvo_probe.trigger_trace(which=which)
                     self._send_json(
                         200,
                         {"ok": True, "status": self._full_status(engine.status_snapshot())},

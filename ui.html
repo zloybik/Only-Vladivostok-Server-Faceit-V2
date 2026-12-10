@@ -372,15 +372,38 @@
     }
     .trace-compare {
       display: flex;
-      justify-content: space-between;
       gap: 6px;
+      margin-bottom: 6px;
+    }
+    .trace-node-btn {
+      flex: 1;
       background: #1a1a1a;
       border: 1px solid #2b2b2b;
       border-radius: 4px;
       padding: 5px 7px;
-      margin-bottom: 6px;
+      font-family: monospace;
       font-size: 10px;
-      color: #ccc;
+      color: #aaa;
+      cursor: pointer;
+      text-align: left;
+      transition: all 0.15s;
+    }
+    .trace-node-btn:hover { border-color: #666; color: #fff; }
+    .trace-node-btn.active {
+      border-color: #fff;
+      background: #242424;
+      color: #fff;
+    }
+    .trace-note {
+      font-family: "Hiragino Sans", "Yu Gothic UI", "Meiryo", Arial, sans-serif;
+      background: #161616;
+      border: 1px solid #282828;
+      border-radius: 4px;
+      padding: 5px 8px;
+      margin-bottom: 6px;
+      color: #9ca3af;
+      font-size: 10px;
+      line-height: 1.4;
     }
     .trace-advice {
       font-family: "Hiragino Sans", "Yu Gothic UI", "Meiryo", Arial, sans-serif;
@@ -769,6 +792,7 @@
     <div id="traceBox" class="trace-box">
       <div id="traceSummary" class="trace-summary"></div>
       <div id="traceCompare" class="trace-compare"></div>
+      <div id="traceNodeNote" class="trace-note"></div>
       <div id="traceAdvice" class="trace-advice"></div>
       <div id="traceHops"></div>
       <div class="trace-footer">
@@ -1063,7 +1087,8 @@
         vvoDetour: "迂回ルート -> ExitLag推奨",
         vvoTimeout: "応答なし (ICMPブロック)",
         vvoChecking: "経路チェック中...",
-        btnCopyIsp: "プロバイダ問い合わせ文をコピー"
+        btnCopyIsp: "プロバイダ問い合わせ文をコピー",
+        traceNodeNote: "ℹ 実際の試合中のPingは Alt (5.101.218.160) に近くなります。Main (5.101.218.35) は FACEIT が事前Ping測定に使うサーバーです。（各ボタンクリックで経路トレース切替）"
       },
       en: {
         tabServers: "Servers",
@@ -1119,7 +1144,8 @@
         vvoDetour: "Detour -> Use ExitLag",
         vvoTimeout: "No ICMP reply",
         vvoChecking: "Checking route...",
-        btnCopyIsp: "Copy ISP Support Report"
+        btnCopyIsp: "Copy ISP Support Report",
+        traceNodeNote: "ℹ Your in-game ping will be close to Alt (5.101.218.160). Main (5.101.218.35) is what FACEIT uses for pre-match ping checks. (Click Main or Alt to trace either route)"
       }
     };
 
@@ -1180,6 +1206,7 @@
       document.getElementById("tAutoSafeTitle").textContent = t.autoSafeTitle;
       document.getElementById("tAutoSafeSub").textContent = t.autoSafeSub;
       document.getElementById("btnCopyIsp").textContent = t.btnCopyIsp;
+      document.getElementById("traceNodeNote").textContent = t.traceNodeNote;
       if (latestStatus) render(latestStatus);
     }
 
@@ -1263,9 +1290,11 @@
 
           const mainP = vp.ping_ms != null ? `${vp.ping_ms}ms` : "--";
           const compP = vp.compare_ping_ms != null ? `${vp.compare_ping_ms}ms` : "--";
+          const curT = vp.trace_target || "main";
           document.getElementById("traceCompare").innerHTML =
-            `<span>Main (${vp.target_ip || "5.101.218.35"}): <b>${mainP}</b></span>` +
-            `<span>Alt (${vp.compare_ip || "5.101.218.160"}): <b>${compP}</b></span>`;
+            `<button type="button" class="trace-node-btn ${curT === "main" ? "active" : ""}" onclick="traceVvoTarget('main')">Main (.35): <b>${mainP}</b></button>` +
+            `<button type="button" class="trace-node-btn ${curT === "alt" ? "active" : ""}" onclick="traceVvoTarget('alt')">Alt (.160): <b>${compP}</b></button>`;
+          document.getElementById("traceNodeNote").textContent = t.traceNodeNote;
 
           const advEl = document.getElementById("traceAdvice");
           if (vp.trace_running) {
@@ -1541,6 +1570,14 @@
       showToast(currentLang === "ja" ? "プロバイダ報告文をコピーしました！" : "Copied ISP support report!");
     }
 
+    async function traceVvoTarget(which) {
+      window._tracePanelOpen = true;
+      document.getElementById("traceBox").classList.add("open");
+      const res = await api("POST", "/trace-vvo", { target: which });
+      render(res.status);
+      showToast(`Tracing ${which.toUpperCase()} route...`);
+    }
+
     async function traceVvoNow() {
       const tBox = document.getElementById("traceBox");
       if (window._tracePanelOpen && !(latestStatus?.vvo_probe?.trace_running)) {
@@ -1548,11 +1585,7 @@
         tBox.classList.remove("open");
         return;
       }
-      window._tracePanelOpen = true;
-      tBox.classList.add("open");
-      const res = await api("POST", "/trace-vvo", {});
-      render(res.status);
-      showToast("Running GeoIP tracert to Vladivostok...");
+      await traceVvoTarget("main");
     }
 
     async function updateGeoDb() {
