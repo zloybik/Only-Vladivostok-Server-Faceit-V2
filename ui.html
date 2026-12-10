@@ -1781,28 +1781,27 @@
     ];
 
     const TILE_CACHE = new Map();
-    const TILE_SUBS = ["a", "b", "c", "d"];
 
-    function getMapTile(z, x, y) {
+    function getMapTile(layer, z, x, y) {
       const n = 1 << z;
       if (y < 0 || y >= n) return null;
       const wx = ((x % n) + n) % n;
-      const key = `${z}/${wx}/${y}`;
+      const key = `${layer}/${z}/${y}/${wx}`;
       let entry = TILE_CACHE.get(key);
       if (entry) return entry.ready ? entry.img : null;
 
-      if (TILE_CACHE.size > 260) {
+      if (TILE_CACHE.size > 400) {
         const firstKey = TILE_CACHE.keys().next().value;
         TILE_CACHE.delete(firstKey);
       }
       const img = new Image();
       img.crossOrigin = "anonymous";
-      const sub = TILE_SUBS[(wx + y) & 3];
       entry = { img, ready: false, failed: false };
       TILE_CACHE.set(key, entry);
       img.onload = () => { entry.ready = true; };
       img.onerror = () => { entry.failed = true; };
-      img.src = `https://${sub}.basemaps.cartocdn.com/dark_all/${z}/${wx}/${y}.png`;
+      const svc = layer === "ref" ? "World_Dark_Gray_Reference" : "World_Dark_Gray_Base";
+      img.src = `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/${svc}/MapServer/tile/${z}/${y}/${wx}`;
       return null;
     }
 
@@ -1976,7 +1975,7 @@
       ctx.rect(0, topBar, W, viewH);
       ctx.clip();
 
-      // Render HD CartoDB Dark Matter Tiles
+      // Render HD Esri World Dark Gray Canvas Tiles (base + labels, zero API key)
       const z = Math.max(1, Math.min(8, Math.round(Math.log2(worldPx / 256))));
       const nTiles = 1 << z;
       const tilePx = worldPx / nTiles;
@@ -1987,13 +1986,16 @@
 
       for (let ty = startRow; ty <= endRow; ty++) {
         for (let tx = startCol; tx <= endCol; tx++) {
-          const img = getMapTile(z, tx, ty);
+          const baseImg = getMapTile("base", z, tx, ty);
           const dx = ox + tx * tilePx;
           const dy = oy + ty * tilePx;
-          if (img) {
-            ctx.drawImage(img, dx, dy, tilePx + 0.6, tilePx + 0.6);
+          if (baseImg) {
+            ctx.drawImage(baseImg, dx, dy, tilePx + 0.6, tilePx + 0.6);
+            if (hasCam || posterMode) {
+              const refImg = getMapTile("ref", z, tx, ty);
+              if (refImg) ctx.drawImage(refImg, dx, dy, tilePx + 0.6, tilePx + 0.6);
+            }
           } else {
-            // Subtle dark fallback grid while tile streams in
             ctx.strokeStyle = "rgba(255, 255, 255, 0.03)";
             ctx.lineWidth = 1;
             ctx.strokeRect(dx, dy, tilePx, tilePx);
