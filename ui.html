@@ -796,6 +796,7 @@
       <div id="traceAdvice" class="trace-advice"></div>
       <div id="traceHops"></div>
       <div class="trace-footer">
+        <button type="button" id="btnRetraceVvo" class="btn btn-sm" onclick="retraceBothNow()">再計測</button>
         <button type="button" id="btnCopyIsp" class="btn btn-sm" style="flex:1;" onclick="copyIspReport()">プロバイダ報告文コピー</button>
         <button type="button" class="btn btn-sm" onclick="closeTraceBox()">×</button>
       </div>
@@ -1088,7 +1089,8 @@
         vvoTimeout: "応答なし (ICMPブロック)",
         vvoChecking: "経路チェック中...",
         btnCopyIsp: "プロバイダ問い合わせ文をコピー",
-        traceNodeNote: "ℹ 実際の試合中のPingは Alt (5.101.218.160) に近くなります。Main (5.101.218.35) は FACEIT が事前Ping測定に使うサーバーです。（各ボタンクリックで経路トレース切替）"
+        btnRetrace: "再計測",
+        traceNodeNote: "ℹ 実際の試合中のPingは Alt (5.101.218.160) に近くなります。Main (5.101.218.35) は FACEIT が事前Ping測定に使うサーバーです。（両方の結果をセッション中保存・クリックで比較）"
       },
       en: {
         tabServers: "Servers",
@@ -1145,7 +1147,8 @@
         vvoTimeout: "No ICMP reply",
         vvoChecking: "Checking route...",
         btnCopyIsp: "Copy ISP Support Report",
-        traceNodeNote: "ℹ Your in-game ping will be close to Alt (5.101.218.160). Main (5.101.218.35) is what FACEIT uses for pre-match ping checks. (Click Main or Alt to trace either route)"
+        btnRetrace: "Re-trace",
+        traceNodeNote: "ℹ Your in-game ping will be close to Alt (5.101.218.160). Main (5.101.218.35) is what FACEIT uses for pre-match ping checks. (Both routes are saved for this session; click to compare)"
       }
     };
 
@@ -1206,6 +1209,7 @@
       document.getElementById("tAutoSafeTitle").textContent = t.autoSafeTitle;
       document.getElementById("tAutoSafeSub").textContent = t.autoSafeSub;
       document.getElementById("btnCopyIsp").textContent = t.btnCopyIsp;
+      document.getElementById("btnRetraceVvo").textContent = t.btnRetrace;
       document.getElementById("traceNodeNote").textContent = t.traceNodeNote;
       if (latestStatus) render(latestStatus);
     }
@@ -1277,68 +1281,83 @@
       else if (tier === "timeout") vVerdict.textContent = t.vvoTimeout;
       else vVerdict.textContent = t.vvoChecking;
 
-      // Tracert panel
+      // Tracert panel (dual session-cached Main + Alt)
       const tBtn = document.getElementById("btnTraceVvo");
       tBtn.textContent = vp.trace_running ? "..." : "Trace";
       const tBox = document.getElementById("traceBox");
-      const hops = vp.trace_hops || [];
-      const det = vp.trace_details || {};
-      if (vp.trace_running || hops.length > 0 || vp.trace_summary) {
-        if (window._tracePanelOpen) {
-          tBox.classList.add("open");
-          document.getElementById("traceSummary").textContent = vp.trace_summary || "Tracing...";
+      const traces = vp.traces || {};
+      const mainTr = traces.main || {};
+      const altTr = traces.alt || {};
+      const curView = window._traceView === "alt" ? "alt" : "main";
+      const activeTr = curView === "alt" ? altTr : mainTr;
+      const hops = activeTr.hops || [];
+      const det = activeTr.details || {};
+      const hasAnyTrace = Boolean(
+        vp.trace_running ||
+        (mainTr.hops && mainTr.hops.length) || mainTr.summary ||
+        (altTr.hops && altTr.hops.length) || altTr.summary
+      );
+      if (hasAnyTrace && window._tracePanelOpen) {
+        tBox.classList.add("open");
+        const tsSuffix = activeTr.checked_at ? ` (${activeTr.checked_at})` : "";
+        document.getElementById("traceSummary").textContent =
+          (activeTr.summary || (activeTr.running ? "Tracing..." : "Not traced yet")) + tsSuffix;
 
-          const mainP = vp.ping_ms != null ? `${vp.ping_ms}ms` : "--";
-          const compP = vp.compare_ping_ms != null ? `${vp.compare_ping_ms}ms` : "--";
-          const curT = vp.trace_target || "main";
-          document.getElementById("traceCompare").innerHTML =
-            `<button type="button" class="trace-node-btn ${curT === "main" ? "active" : ""}" onclick="traceVvoTarget('main')">Main (.35): <b>${mainP}</b></button>` +
-            `<button type="button" class="trace-node-btn ${curT === "alt" ? "active" : ""}" onclick="traceVvoTarget('alt')">Alt (.160): <b>${compP}</b></button>`;
-          document.getElementById("traceNodeNote").textContent = t.traceNodeNote;
+        const mainP = vp.ping_ms != null ? `${vp.ping_ms}ms` : "--";
+        const compP = vp.compare_ping_ms != null ? `${vp.compare_ping_ms}ms` : "--";
+        const mainSpin = mainTr.running ? " ..." : "";
+        const altSpin = altTr.running ? " ..." : "";
+        document.getElementById("traceCompare").innerHTML =
+          `<button type="button" class="trace-node-btn ${curView === "main" ? "active" : ""}" onclick="selectTraceView('main')">Main (.35): <b>${mainP}</b>${mainSpin}</button>` +
+          `<button type="button" class="trace-node-btn ${curView === "alt" ? "active" : ""}" onclick="selectTraceView('alt')">Alt (.160): <b>${compP}</b>${altSpin}</button>`;
+        document.getElementById("traceNodeNote").textContent = t.traceNodeNote;
 
-          const advEl = document.getElementById("traceAdvice");
-          if (vp.trace_running) {
+        const retraceBtn = document.getElementById("btnRetraceVvo");
+        retraceBtn.disabled = !!vp.trace_running;
+        retraceBtn.textContent = vp.trace_running ? "..." : t.btnRetrace;
+
+        const advEl = document.getElementById("traceAdvice");
+        if (activeTr.running) {
+          advEl.className = "trace-advice";
+          advEl.textContent = currentLang === "ja"
+            ? "Main / Alt の両方の経路を並列計測中... 完了後はタブ切替で比較できます。"
+            : "Tracing both Main & Alt routes in parallel... Switch tabs once done to compare.";
+        } else {
+          const dc = det.diagnosis_code || "normal";
+          const countries = (det.detour_countries || []).join(", ");
+          const jumpTxt = det.max_jump_ms >= 60
+            ? `Hop #${det.max_jump_hop} (${det.max_jump_ip}) +${det.max_jump_ms}ms`
+            : "";
+          if (dc === "direct") {
+            advEl.className = "trace-advice good";
+            advEl.textContent = currentLang === "ja"
+              ? "直通ルートで接続されています！ExitLag やプロバイダへの連絡は不要です。"
+              : "Direct low-latency route detected! No ExitLag or ISP ticket needed.";
+          } else if (dc === "detour" || dc === "high_jump") {
+            advEl.className = "trace-advice bad";
+            advEl.textContent = currentLang === "ja"
+              ? `原因: ${countries ? countries + " 経由の遠回り" : "中継地点での大幅遅延"}${jumpTxt ? " (" + jumpTxt + ")" : ""}。対策: (1) FACEIT に ExitLag（RU Khabarovsk / Vladivostok）を適用する、または (2) 下のボタンからプロバイダ向け報告文をコピーして経路改善を相談してください。`
+              : `Cause: ${countries ? "Traffic detours via " + countries : "Large mid-route latency spike"}${jumpTxt ? " (" + jumpTxt + ")" : ""}. Fix: (1) Route FACEIT via ExitLag (RU Khabarovsk / Vladivostok), or (2) copy the ISP report below and ask your ISP to check peering to 5.101.218.0/24.`;
+          } else {
             advEl.className = "trace-advice";
             advEl.textContent = currentLang === "ja"
-              ? "各経由地（ホップ）の地域と遅延を計測中..."
-              : "Analyzing each hop location and latency jump...";
-          } else {
-            const dc = det.diagnosis_code || "normal";
-            const countries = (det.detour_countries || []).join(", ");
-            const jumpTxt = det.max_jump_ms >= 60
-              ? `Hop #${det.max_jump_hop} (${det.max_jump_ip}) +${det.max_jump_ms}ms`
-              : "";
-            if (dc === "direct") {
-              advEl.className = "trace-advice good";
-              advEl.textContent = currentLang === "ja"
-                ? "直通ルートで接続されています！ExitLag やプロバイダへの連絡は不要です。"
-                : "Direct low-latency route detected! No ExitLag or ISP ticket needed.";
-            } else if (dc === "detour" || dc === "high_jump") {
-              advEl.className = "trace-advice bad";
-              advEl.textContent = currentLang === "ja"
-                ? `原因: ${countries ? countries + " 経由の遠回り" : "中継地点での大幅遅延"}${jumpTxt ? " (" + jumpTxt + ")" : ""}。対策: (1) FACEIT に ExitLag（RU Khabarovsk / Vladivostok）を適用する、または (2) 下のボタンからプロバイダ向け報告文をコピーして経路改善を相談してください。`
-                : `Cause: ${countries ? "Traffic detours via " + countries : "Large mid-route latency spike"}${jumpTxt ? " (" + jumpTxt + ")" : ""}. Fix: (1) Route FACEIT via ExitLag (RU Khabarovsk / Vladivostok), or (2) copy the ISP report below and ask your ISP to check peering to 5.101.218.0/24.`;
-            } else {
-              advEl.className = "trace-advice";
-              advEl.textContent = currentLang === "ja"
-                ? "通常のルートです。さらに下げたい場合は下の報告文または ExitLag を試してください。"
-                : "Standard route. If latency feels high, try ExitLag or send the report below to your ISP.";
-            }
+              ? "通常のルートです。さらに下げたい場合は下の報告文または ExitLag を試してください。"
+              : "Standard route. If latency feels high, try ExitLag or send the report below to your ISP.";
           }
-
-          document.getElementById("traceHops").innerHTML = hops.map(h => {
-            const rttStr = h.rtt_ms != null ? `${h.rtt_ms}ms` : "*";
-            const rttColor = h.rtt_ms != null && h.rtt_ms >= 120 ? "color:var(--red);" : "";
-            return `
-              <div class="trace-row">
-                <span class="trace-hop">${h.hop}.</span>
-                <span class="trace-ip">${h.ip}</span>
-                <span class="trace-loc">${h.location}</span>
-                <span class="trace-rtt" style="${rttColor}">${rttStr}</span>
-              </div>
-            `;
-          }).join("");
         }
+
+        document.getElementById("traceHops").innerHTML = hops.map(h => {
+          const rttStr = h.rtt_ms != null ? `${h.rtt_ms}ms` : "*";
+          const rttColor = h.rtt_ms != null && h.rtt_ms >= 120 ? "color:var(--red);" : "";
+          return `
+            <div class="trace-row">
+              <span class="trace-hop">${h.hop}.</span>
+              <span class="trace-ip">${h.ip}</span>
+              <span class="trace-loc">${h.location}</span>
+              <span class="trace-rtt" style="${rttColor}">${rttStr}</span>
+            </div>
+          `;
+        }).join("");
       }
 
       // Auto-Safe switch
@@ -1525,11 +1544,15 @@
 
     async function copyIspReport() {
       const vp = latestStatus?.vvo_probe || {};
-      const hops = vp.trace_hops || [];
-      const det = vp.trace_details || {};
-      const hopLines = hops.map(h =>
+      const traces = vp.traces || {};
+      const mainTr = traces.main || {};
+      const altTr = traces.alt || {};
+      const fmtHops = (list) => (list || []).map(h =>
         `  ${String(h.hop).padStart(2, " ")}. ${String(h.ip).padEnd(15, " ")} | ${h.rtt_ms != null ? h.rtt_ms + "ms" : "*"} | ${h.location}`
       ).join("\n");
+      const mainLines = fmtHops(mainTr.hops);
+      const altLines = fmtHops(altTr.hops);
+      const det = mainTr.details || altTr.details || {};
       const mainP = vp.ping_ms != null ? `${vp.ping_ms}ms` : "N/A";
       const compP = vp.compare_ping_ms != null ? `${vp.compare_ping_ms}ms` : "N/A";
 
@@ -1539,22 +1562,24 @@
           "【通信経路（ルーティング）のご相談】\n" +
           "お世話になっております。ロシア・ウラジオストク宛て（5.101.218.0/24）の通信経路について確認をお願いしたくご連絡いたしました。\n\n" +
           "本来、日本からウラジオストク間は直通経路であれば20〜45ms程度ですが、現在海外経由の迂回ルートとなっており大幅に遅延しています。\n" +
-          `・対象IP (Main): ${vp.target_ip || "5.101.218.35"} (Ping: ${mainP})\n` +
-          `・比較IP (Alt) : ${vp.compare_ip || "5.101.218.160"} (Ping: ${compP})\n` +
+          `・対象IP (Main / 測定用): ${vp.target_ip || "5.101.218.35"} (Ping: ${mainP})\n` +
+          `・対象IP (Alt  / 試合用): ${vp.compare_ip || "5.101.218.160"} (Ping: ${compP})\n` +
           (det.max_jump_ms ? `・最大遅延発生箇所: Hop #${det.max_jump_hop} (${det.max_jump_ip}) +${det.max_jump_ms}ms\n` : "") +
-          "\n【tracert 結果】\n" +
-          (hopLines || "(no hops)") + "\n\n" +
-          "5.101.218.0/24 向けのBGP経路・ピアリング状況をご確認いただけますでしょうか。よろしくお願いいたします。";
+          "\n【tracert 結果: Main (" + (vp.target_ip || "5.101.218.35") + ")】\n" +
+          (mainLines || "(no hops)") +
+          (altLines ? "\n\n【tracert 結果: Alt (" + (vp.compare_ip || "5.101.218.160") + ")】\n" + altLines : "") +
+          "\n\n5.101.218.0/24 向けのBGP経路・ピアリング状況をご確認いただけますでしょうか。よろしくお願いいたします。";
       } else {
         report =
           "[ISP Routing / Peering Inquiry]\n" +
           "Hello, I am experiencing suboptimal international routing (detour) to Vladivostok, Russia (subnet 5.101.218.0/24).\n\n" +
-          `Target IP (Main): ${vp.target_ip || "5.101.218.35"} (Ping: ${mainP})\n` +
-          `Compare IP (Alt): ${vp.compare_ip || "5.101.218.160"} (Ping: ${compP})\n` +
+          `Target IP (Main / Ping check): ${vp.target_ip || "5.101.218.35"} (Ping: ${mainP})\n` +
+          `Target IP (Alt  / Match node): ${vp.compare_ip || "5.101.218.160"} (Ping: ${compP})\n` +
           (det.max_jump_ms ? `Largest RTT jump: Hop #${det.max_jump_hop} (${det.max_jump_ip}) +${det.max_jump_ms}ms\n` : "") +
-          "\n[Traceroute Output]\n" +
-          (hopLines || "(no hops)") + "\n\n" +
-          "Could you please check the BGP routing / peering path toward 5.101.218.0/24? Thank you.";
+          "\n[Traceroute Output: Main (" + (vp.target_ip || "5.101.218.35") + ")]\n" +
+          (mainLines || "(no hops)") +
+          (altLines ? "\n\n[Traceroute Output: Alt (" + (vp.compare_ip || "5.101.218.160") + ")]\n" + altLines : "") +
+          "\n\nCould you please check the BGP routing / peering path toward 5.101.218.0/24? Thank you.";
       }
 
       try {
@@ -1570,22 +1595,41 @@
       showToast(currentLang === "ja" ? "プロバイダ報告文をコピーしました！" : "Copied ISP support report!");
     }
 
-    async function traceVvoTarget(which) {
+    function selectTraceView(which) {
+      window._traceView = which === "alt" ? "alt" : "main";
+      if (latestStatus) render(latestStatus);
+    }
+
+    async function retraceBothNow() {
       window._tracePanelOpen = true;
+      if (!window._traceView) window._traceView = "main";
       document.getElementById("traceBox").classList.add("open");
-      const res = await api("POST", "/trace-vvo", { target: which });
+      const res = await api("POST", "/trace-vvo", { target: "both" });
       render(res.status);
-      showToast(`Tracing ${which.toUpperCase()} route...`);
+      showToast(currentLang === "ja" ? "Main & Alt の経路を同時計測中..." : "Tracing Main & Alt routes in parallel...");
     }
 
     async function traceVvoNow() {
       const tBox = document.getElementById("traceBox");
-      if (window._tracePanelOpen && !(latestStatus?.vvo_probe?.trace_running)) {
+      const vp = latestStatus?.vvo_probe || {};
+      if (window._tracePanelOpen) {
         window._tracePanelOpen = false;
         tBox.classList.remove("open");
         return;
       }
-      await traceVvoTarget("main");
+      window._tracePanelOpen = true;
+      if (!window._traceView) window._traceView = "main";
+      const traces = vp.traces || {};
+      const hasCached = Boolean(
+        (traces.main && ((traces.main.hops && traces.main.hops.length) || traces.main.summary)) ||
+        (traces.alt && ((traces.alt.hops && traces.alt.hops.length) || traces.alt.summary))
+      );
+      if (hasCached || vp.trace_running) {
+        tBox.classList.add("open");
+        if (latestStatus) render(latestStatus);
+        return;
+      }
+      await retraceBothNow();
     }
 
     async function updateGeoDb() {

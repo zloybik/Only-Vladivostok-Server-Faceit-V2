@@ -2193,7 +2193,18 @@ class UpdateChecker:
 
 
 class VladivostokProbe:
-    """Background ICMP ping + on-demand GeoIP tracert diagnostic & ISP report builder."""
+    """Background ICMP ping + on-demand dual GeoIP tracert diagnostic & ISP report builder."""
+
+    @staticmethod
+    def _empty_trace(ip_str: str) -> Dict[str, Any]:
+        return {
+            "ip": ip_str,
+            "running": False,
+            "summary": "",
+            "hops": [],
+            "details": {},
+            "checked_at": "",
+        }
 
     def __init__(self, probe_cfg: Dict[str, Any], resolver: GeoIPResolver) -> None:
         self.enabled = bool(probe_cfg.get("enabled", True))
@@ -2215,11 +2226,10 @@ class VladivostokProbe:
             "tier": "checking" if self.enabled else "disabled",
             "checked_at": "",
             "trace_running": False,
-            "trace_target": "main",
-            "trace_target_ip": self.target_ip,
-            "trace_summary": "",
-            "trace_hops": [],
-            "trace_details": {},
+            "traces": {
+                "main": self._empty_trace(self.target_ip),
+                "alt": self._empty_trace(self.compare_ip),
+            },
         }
         self._thread: Optional[threading.Thread] = None
         if self.enabled and self.target_ip:
@@ -2232,23 +2242,45 @@ class VladivostokProbe:
         if self.enabled:
             self._wake_event.set()
 
-    def trigger_trace(self, which: str = "main") -> None:
-        sel = "alt" if str(which).strip().lower() == "alt" and self.compare_ip else "main"
-        dest_ip = self.compare_ip if sel == "alt" else self.target_ip
-        if not dest_ip:
-            return
+    def trigger_trace(self, which: str = "both") -> None:
+        mode = str(which or "both").strip().lower()
+        targets: List[Tuple[str, str]] = []
+        if mode == "both":
+            if self.target_ip:
+                targets.append(("main", self.target_ip))
+            if self.compare_ip:
+                targets.append(("alt", self.compare_ip))
+        elif mode == "alt" and self.compare_ip:
+            targets.append(("alt", self.compare_ip))
+        elif self.target_ip:
+            targets.append(("main", self.target_ip))
+
+        to_launch: List[Tuple[str, str]] = []
         with self._lock:
-            if self._state["trace_running"]:
-                return
-            self._state["trace_running"] = True
-            self._state["trace_target"] = sel
-            self._state["trace_target_ip"] = dest_ip
-            self._state["trace_summary"] = f"Tracing {sel.upper()} ({dest_ip})..."
-            self._state["trace_hops"] = []
-            self._state["trace_details"] = {}
-        threading.Thread(
-            target=self._trace_worker, args=(sel, dest_ip), name="vvo-tracert", daemon=True
-        ).start()
+            for sel, dest_ip in targets:
+                slot = self._state["traces"].get(sel)
+                if slot is not None and slot.get("running"):
+                    continue
+                self._state["traces"][sel] = {
+                    "ip": dest_ip,
+                    "running": True,
+                    "summary": f"Tracing {sel.upper()} ({dest_ip})...",
+                    "hops": [],
+                    "details": {},
+                    "checked_at": "",
+                }
+                to_launch.append((sel, dest_ip))
+            self._state["trace_running"] = any(
+                t.get("running") for t in self._state["traces"].values()
+            )
+
+        for sel, dest_ip in to_launch:
+            threading.Thread(
+                target=self._trace_worker,
+                args=(sel, dest_ip),
+                name=f"vvo-tracert-{sel}",
+                daemon=True,
+            ).start()
 
     def _trace_worker(self, sel: str, dest_ip: str) -> None:
         hops: List[Dict[str, Any]] = []
@@ -2258,11 +2290,15 @@ class VladivostokProbe:
             if os.name != "nt":
                 summary = "Windows only"
                 return
-            # Refresh comparison ping to the secondary Vladivostok node too.
-            comp_rtt = self._run_ping_once(self.compare_ip) if self.compare_ip else None
-            if comp_rtt is not None:
+
+            # Refresh quick ping for this node.
+            node_rtt = self._run_ping_once(dest_ip)
+            if node_rtt is not None:
                 with self._lock:
-                    self._state["compare_ping_ms"] = comp_rtt
+                    if sel == "alt":
+                        self._state["compare_ping_ms"] = node_rtt
+                    else:
+                        self._state["ping_ms"] = node_rtt
 
             creation_flags = 0x08000000  # CREATE_NO_WINDOW
             proc = subprocess.Popen(
@@ -2302,10 +2338,13 @@ class VladivostokProbe:
                         loc = "LAN / Carrier"
                     else:
                         def _on_hop_enriched(
-                            _ip: str, _geo: GeoInfo, _hnum: int = hop_num
+                            _ip: str, _geo: GeoInfo, _hnum: int = hop_num, _sel: str = sel
                         ) -> None:
                             with self._lock:
-                                for item in self._state["trace_hops"]:
+                                slot = self._state["traces"].get(_sel)
+                                if not slot:
+                                    return
+                                for item in slot["hops"]:
                                     if item["hop"] == _hnum and item["ip"] == _ip:
                                         item["location"] = _geo.display()
 
@@ -2337,7 +2376,7 @@ class VladivostokProbe:
                     }
                 )
                 with self._lock:
-                    self._state["trace_hops"] = list(hops)
+                    self._state["traces"][sel]["hops"] = list(hops)
 
                 # Stop cleanly once target IP is reached (avoids duplicate final hops).
                 if hop_ip == dest_ip:
@@ -2378,17 +2417,20 @@ class VladivostokProbe:
                 "hop_count": len(hops),
                 "trace_target": sel,
                 "target_ip": dest_ip,
-                "compare_ip": self.compare_ip,
-                "compare_ping_ms": comp_rtt,
             }
         except Exception as exc:
             summary = f"Trace error: {exc}"
         finally:
             with self._lock:
-                self._state["trace_running"] = False
-                self._state["trace_summary"] = summary
-                self._state["trace_hops"] = list(hops)
-                self._state["trace_details"] = details
+                slot = self._state["traces"][sel]
+                slot["running"] = False
+                slot["summary"] = summary
+                slot["hops"] = list(hops)
+                slot["details"] = details
+                slot["checked_at"] = time.strftime("%H:%M:%S")
+                self._state["trace_running"] = any(
+                    t.get("running") for t in self._state["traces"].values()
+                )
 
     def _run_ping_once(self, ip_target: str) -> Optional[int]:
         if os.name != "nt" or not ip_target:
@@ -2440,363 +2482,7 @@ class VladivostokProbe:
 
     def snapshot(self) -> Dict[str, Any]:
         with self._lock:
-            return dict(self._state)
-
-    def stop(self) -> None:
-        self._stop_event.set()
-        self._wake_event.set()
-        if self._thread is not None:
-            self._thread.join(timeout=1.5)
-
-
-class AutoSafeWatcher:
-    """Optional background watcher that pauses filtering when cs2.exe is running (OFF by default)."""
-
-    def __init__(
-        self,
-        config: Dict[str, Any],
-        engine: PolicyEngine,
-        socket_mapper: ProcessSocketMapper,
-        save_fn: Callable[[], None],
-    ) -> None:
-        self._config = config
-        self._engine = engine
-        self._socket_mapper = socket_mapper
-        self._save_fn = save_fn
-        self._lock = threading.RLock()
-        self._stop_event = threading.Event()
-
-        self.enabled: bool = False
-        self.game_process: str = "cs2.exe"
-        self.game_running: bool = False
-        self.paused_by_game: bool = False
-        self._load_from_config()
-
-        self._thread = threading.Thread(
-            target=self._loop, name="auto-safe-watcher", daemon=True
-        )
-        self._thread.start()
-
-    def _load_from_config(self) -> None:
-        with self._lock:
-            acfg = self._config.get("auto_safe", {})
-            self.enabled = bool(acfg.get("enabled", False))
-            self.game_process = str(acfg.get("game_process", "cs2.exe")).strip().lower() or "cs2.exe"
-
-    def update(self, payload: Dict[str, Any]) -> Dict[str, Any]:
-        with self._lock:
-            acfg = self._config.setdefault(
-                "auto_safe", {"enabled": False, "game_process": "cs2.exe"}
-            )
-            if "enabled" in payload:
-                acfg["enabled"] = bool(payload["enabled"])
-            if "game_process" in payload:
-                gp = str(payload["game_process"]).strip().lower()
-                if gp:
-                    acfg["game_process"] = gp
-            self._load_from_config()
-            if not self.enabled:
-                self.paused_by_game = False
-            if payload.get("save"):
-                self._save_fn()
-            return self.snapshot()
-
-    def _loop(self) -> None:
-        while not self._stop_event.is_set():
-            with self._lock:
-                enabled = self.enabled
-                proc_name = self.game_process
-                was_paused = self.paused_by_game
-
-            running = self._socket_mapper.is_process_running(proc_name)
-            with self._lock:
-                self.game_running = running
-
-            if enabled:
-                if running and not was_paused and self._engine.global_enabled:
-                    self._engine.apply_toggle({"global_enabled": False, "save": False})
-                    with self._lock:
-                        self.paused_by_game = True
-                    print(
-                        f"\n{Ansi.BOLD}{Ansi.YELLOW}AUTO-SAFE:{Ansi.RESET} "
-                        f"{proc_name} detected -> filter paused (0 ms).\n",
-                        flush=True,
-                    )
-                elif not running and was_paused:
-                    self._engine.apply_toggle({"global_enabled": True, "save": False})
-                    with self._lock:
-                        self.paused_by_game = False
-                    print(
-                        f"\n{Ansi.BOLD}{Ansi.GREEN}AUTO-SAFE:{Ansi.RESET} "
-                        f"{proc_name} exited -> filter re-armed.\n",
-                        flush=True,
-                    )
-
-            self._stop_event.wait(timeout=1.0)
-
-    def snapshot(self) -> Dict[str, Any]:
-        with self._lock:
-            return {
-                "enabled": self.enabled,
-                "game_process": self.game_process,
-                "game_running": self.game_running,
-                "paused_by_game": self.paused_by_game,
-            }
-
-    def stop(self) -> None:
-        self._stop_event.set()
-        self._thread.join(timeout=1.5)
-
-
-class VladivostokProbe:
-    """Background ICMP ping + on-demand GeoIP tracert diagnostic & ISP report builder."""
-
-    def __init__(self, probe_cfg: Dict[str, Any], resolver: GeoIPResolver) -> None:
-        self.enabled = bool(probe_cfg.get("enabled", True))
-        self.target_ip = str(probe_cfg.get("target_ip", "5.101.218.35")).strip()
-        self.compare_ip = str(probe_cfg.get("compare_ip", "5.101.218.160")).strip()
-        self.interval_sec = max(15.0, float(probe_cfg.get("interval_sec", 60.0)))
-        self.timeout_ms = max(500, int(probe_cfg.get("timeout_ms", 1500)))
-        self._resolver = resolver
-
-        self._lock = threading.Lock()
-        self._stop_event = threading.Event()
-        self._wake_event = threading.Event()
-        self._state: Dict[str, Any] = {
-            "enabled": self.enabled,
-            "target_ip": self.target_ip,
-            "compare_ip": self.compare_ip,
-            "ping_ms": None,
-            "compare_ping_ms": None,
-            "tier": "checking" if self.enabled else "disabled",
-            "checked_at": "",
-            "trace_running": False,
-            "trace_target": "main",
-            "trace_target_ip": self.target_ip,
-            "trace_summary": "",
-            "trace_hops": [],
-            "trace_details": {},
-        }
-        self._thread: Optional[threading.Thread] = None
-        if self.enabled and self.target_ip:
-            self._thread = threading.Thread(
-                target=self._loop, name="vvo-probe", daemon=True
-            )
-            self._thread.start()
-
-    def trigger_now(self) -> None:
-        if self.enabled:
-            self._wake_event.set()
-
-    def trigger_trace(self, which: str = "main") -> None:
-        sel = "alt" if str(which).strip().lower() == "alt" and self.compare_ip else "main"
-        dest_ip = self.compare_ip if sel == "alt" else self.target_ip
-        if not dest_ip:
-            return
-        with self._lock:
-            if self._state["trace_running"]:
-                return
-            self._state["trace_running"] = True
-            self._state["trace_target"] = sel
-            self._state["trace_target_ip"] = dest_ip
-            self._state["trace_summary"] = f"Tracing {sel.upper()} ({dest_ip})..."
-            self._state["trace_hops"] = []
-            self._state["trace_details"] = {}
-        threading.Thread(
-            target=self._trace_worker, args=(sel, dest_ip), name="vvo-tracert", daemon=True
-        ).start()
-
-    def _trace_worker(self, sel: str, dest_ip: str) -> None:
-        hops: List[Dict[str, Any]] = []
-        summary = "Trace failed"
-        details: Dict[str, Any] = {}
-        try:
-            if os.name != "nt":
-                summary = "Windows only"
-                return
-            # Refresh comparison ping to the secondary Vladivostok node too.
-            comp_rtt = self._run_ping_once(self.compare_ip) if self.compare_ip else None
-            if comp_rtt is not None:
-                with self._lock:
-                    self._state["compare_ping_ms"] = comp_rtt
-
-            creation_flags = 0x08000000  # CREATE_NO_WINDOW
-            proc = subprocess.Popen(
-                ["tracert", "-d", "-h", "20", "-w", "600", dest_ip],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                creationflags=creation_flags,
-            )
-            assert proc.stdout is not None
-            prev_rtt: Optional[int] = None
-            detour_countries: List[str] = []
-            max_jump = 0
-            max_jump_hop = 0
-            max_jump_ip = ""
-
-            for raw_line in proc.stdout:
-                if self._stop_event.is_set():
-                    proc.terminate()
-                    break
-                line = raw_line.decode("utf-8", errors="ignore").strip()
-                m_hop = re.match(r"^(\d+)\s+(.+)$", line)
-                if not m_hop:
-                    continue
-                hop_num = int(m_hop.group(1))
-                rest = m_hop.group(2)
-                ip_match = re.search(r"(\d{1,3}(?:\.\d{1,3}){3})", rest)
-                hop_ip = ip_match.group(1) if ip_match else "*"
-
-                rtts: List[int] = []
-                for tok in re.findall(r"(<\s*1|\d+)\s*ms", rest, re.IGNORECASE):
-                    rtts.append(1 if "<" in tok else int(tok))
-                avg_rtt = int(round(sum(rtts) / len(rtts))) if rtts else None
-
-                loc = "Timeout"
-                if hop_ip != "*":
-                    if is_private_or_special_ipv4(hop_ip):
-                        loc = "LAN / Carrier"
-                    else:
-                        def _on_hop_enriched(
-                            _ip: str, _geo: GeoInfo, _hnum: int = hop_num
-                        ) -> None:
-                            with self._lock:
-                                for item in self._state["trace_hops"]:
-                                    if item["hop"] == _hnum and item["ip"] == _ip:
-                                        item["location"] = _geo.display()
-
-                        geo = self._resolver.lookup(
-                            hop_ip, on_async_resolved=_on_hop_enriched
-                        )
-                        loc = geo.display() if geo is not None else "Resolving..."
-                        if geo is not None and geo.has_country:
-                            c_low = _norm_geo_name(geo.country)
-                            if c_low not in ("japan", "russia", "south korea", "korea"):
-                                if geo.country not in detour_countries:
-                                    detour_countries.append(geo.country)
-
-                if avg_rtt is not None and prev_rtt is not None:
-                    jump = avg_rtt - prev_rtt
-                    if jump > max_jump:
-                        max_jump = jump
-                        max_jump_hop = hop_num
-                        max_jump_ip = hop_ip
-                if avg_rtt is not None:
-                    prev_rtt = avg_rtt
-
-                hops.append(
-                    {
-                        "hop": hop_num,
-                        "ip": hop_ip,
-                        "rtt_ms": avg_rtt,
-                        "location": loc,
-                    }
-                )
-                with self._lock:
-                    self._state["trace_hops"] = list(hops)
-
-                # Stop cleanly once target IP is reached (avoids duplicate final hops).
-                if hop_ip == dest_ip:
-                    try:
-                        proc.terminate()
-                    except Exception:
-                        pass
-                    break
-
-            try:
-                proc.wait(timeout=3.0)
-            except Exception:
-                pass
-
-            if detour_countries:
-                diag_code = "detour"
-                summary = f"Detour via {', '.join(detour_countries[:3])}"
-            elif max_jump >= 90:
-                diag_code = "high_jump"
-                summary = f"Large +{max_jump}ms jump at hop #{max_jump_hop}"
-            elif prev_rtt is not None and prev_rtt < 48:
-                diag_code = "direct"
-                summary = f"Direct route ({prev_rtt}ms, {len(hops)} hops)"
-            elif prev_rtt is not None:
-                diag_code = "normal"
-                summary = f"Route finished ({prev_rtt}ms, {len(hops)} hops)"
-            else:
-                diag_code = "timeout"
-                summary = f"Completed ({len(hops)} hops)"
-
-            details = {
-                "diagnosis_code": diag_code,
-                "detour_countries": detour_countries,
-                "max_jump_ms": max_jump,
-                "max_jump_hop": max_jump_hop,
-                "max_jump_ip": max_jump_ip,
-                "final_rtt_ms": prev_rtt,
-                "hop_count": len(hops),
-                "trace_target": sel,
-                "target_ip": dest_ip,
-                "compare_ip": self.compare_ip,
-                "compare_ping_ms": comp_rtt,
-            }
-        except Exception as exc:
-            summary = f"Trace error: {exc}"
-        finally:
-            with self._lock:
-                self._state["trace_running"] = False
-                self._state["trace_summary"] = summary
-                self._state["trace_hops"] = list(hops)
-                self._state["trace_details"] = details
-
-    def _run_ping_once(self, ip_target: str) -> Optional[int]:
-        if os.name != "nt" or not ip_target:
-            return None
-        try:
-            creation_flags = 0x08000000  # CREATE_NO_WINDOW
-            proc = subprocess.run(
-                ["ping", "-n", "2", "-w", str(self.timeout_ms), ip_target],
-                capture_output=True,
-                timeout=max(4.0, (self.timeout_ms * 3) / 1000.0),
-                creationflags=creation_flags,
-            )
-            text = proc.stdout.decode("utf-8", errors="ignore")
-            samples: List[int] = []
-            for line in text.splitlines():
-                if ip_target not in line:
-                    continue
-                if "<1ms" in line.lower():
-                    samples.append(1)
-                    continue
-                m = re.search(r"[=<]\s*(\d+)\s*ms", line, re.IGNORECASE)
-                if m:
-                    samples.append(int(m.group(1)))
-            if samples:
-                return int(round(sum(samples) / len(samples)))
-        except Exception:
-            pass
-        return None
-
-    def _loop(self) -> None:
-        while not self._stop_event.is_set():
-            rtt = self._run_ping_once(self.target_ip)
-            comp_rtt = self._run_ping_once(self.compare_ip) if self.compare_ip else None
-            if rtt is None:
-                tier = "timeout"
-            elif rtt < 48:
-                tier = "direct"
-            elif rtt <= 115:
-                tier = "normal"
-            else:
-                tier = "detour"
-            with self._lock:
-                self._state["ping_ms"] = rtt
-                self._state["compare_ping_ms"] = comp_rtt
-                self._state["tier"] = tier
-                self._state["checked_at"] = time.strftime("%H:%M:%S")
-            self._wake_event.wait(timeout=self.interval_sec)
-            self._wake_event.clear()
-
-    def snapshot(self) -> Dict[str, Any]:
-        with self._lock:
-            return dict(self._state)
+            return copy.deepcopy(self._state)
 
     def stop(self) -> None:
         self._stop_event.set()
@@ -3052,30 +2738,8 @@ def make_control_handler(
                         {"ok": True, "status": self._full_status(engine.status_snapshot())},
                     )
                 elif path == "/trace-vvo":
-                    which = str(payload.get("target", "main")).strip().lower()
+                    which = str(payload.get("target", "both")).strip().lower()
                     vvo_probe.trigger_trace(which=which)
-                    self._send_json(
-                        200,
-                        {"ok": True, "status": self._full_status(engine.status_snapshot())},
-                    )
-                elif path == "/auto-safe":
-                    auto_safe.update(payload)
-                    self._send_json(
-                        200,
-                        {"ok": True, "status": self._full_status(engine.status_snapshot())},
-                    )
-                elif path == "/update-geoip":
-                    started = interceptor.resolver.update_mmdb_async()
-                    self._send_json(
-                        200,
-                        {
-                            "ok": True,
-                            "started": started,
-                            "status": self._full_status(engine.status_snapshot()),
-                        },
-                    )
-                elif path == "/probe-vvo":
-                    vvo_probe.trigger_now()
                     self._send_json(
                         200,
                         {"ok": True, "status": self._full_status(engine.status_snapshot())},
