@@ -2351,6 +2351,7 @@ class VladivostokProbe:
             "traces": {
                 "main": self._empty_trace(self.target_ip),
                 "alt": self._empty_trace(self.compare_ip),
+                "nsk": self._empty_trace(self.nsk_ip),
             },
         }
         self._thread: Optional[threading.Thread] = None
@@ -2372,6 +2373,15 @@ class VladivostokProbe:
                 targets.append(("main", self.target_ip))
             if self.compare_ip:
                 targets.append(("alt", self.compare_ip))
+        elif mode == "all":
+            if self.target_ip:
+                targets.append(("main", self.target_ip))
+            if self.compare_ip:
+                targets.append(("alt", self.compare_ip))
+            if self.nsk_ip:
+                targets.append(("nsk", self.nsk_ip))
+        elif mode == "nsk" and self.nsk_ip:
+            targets.append(("nsk", self.nsk_ip))
         elif mode == "alt" and self.compare_ip:
             targets.append(("alt", self.compare_ip))
         elif self.target_ip:
@@ -2421,6 +2431,10 @@ class VladivostokProbe:
                         self._state["compare_ping_ms"] = node_stats["ping_ms"]
                         self._state["compare_jitter_ms"] = node_stats["jitter_ms"]
                         self._state["compare_loss_pct"] = node_stats["loss_pct"]
+                    elif sel == "nsk":
+                        self._state["nsk_ping_ms"] = node_stats["ping_ms"]
+                        self._state["nsk_jitter_ms"] = node_stats["jitter_ms"]
+                        self._state["nsk_loss_pct"] = node_stats["loss_pct"]
                     else:
                         self._state["ping_ms"] = node_stats["ping_ms"]
                         self._state["jitter_ms"] = node_stats["jitter_ms"]

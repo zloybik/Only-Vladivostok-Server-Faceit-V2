@@ -1310,6 +1310,7 @@
       <div class="map-modal-controls">
         <button type="button" id="fmBtnMain" class="map-ctrl-btn" onclick="switchFullMapView('main')">Main (.35)</button>
         <button type="button" id="fmBtnAlt" class="map-ctrl-btn" onclick="switchFullMapView('alt')">Alt (.160)</button>
+        <button type="button" id="fmBtnNsk" class="map-ctrl-btn" onclick="switchFullMapView('nsk')">NSK (.199)</button>
         <button type="button" class="map-ctrl-btn" onclick="zoomFullMap(1.5)">+</button>
         <button type="button" class="map-ctrl-btn" onclick="zoomFullMap(1 / 1.5)">−</button>
         <button type="button" class="map-ctrl-btn" onclick="resetFullMapCam()">Reset (1x)</button>
@@ -1632,21 +1633,23 @@
       else if (tier === "timeout") vVerdict.textContent = t.vvoTimeout;
       else vVerdict.textContent = t.vvoChecking;
 
-      // Tracert panel (dual session-cached Main + Alt)
+      // Tracert panel (session-cached Main + Alt + separate NSK)
       const tBtn = document.getElementById("btnTraceVvo");
       tBtn.textContent = vp.trace_running ? "..." : "Trace";
       const tBox = document.getElementById("traceBox");
       const traces = vp.traces || {};
       const mainTr = traces.main || {};
       const altTr = traces.alt || {};
-      const curView = window._traceView === "alt" ? "alt" : "main";
-      const activeTr = curView === "alt" ? altTr : mainTr;
+      const nskTr = traces.nsk || {};
+      const curView = ["main", "alt", "nsk"].includes(window._traceView) ? window._traceView : "main";
+      const activeTr = curView === "alt" ? altTr : (curView === "nsk" ? nskTr : mainTr);
       const hops = activeTr.hops || [];
       const det = activeTr.details || {};
       const hasAnyTrace = Boolean(
         vp.trace_running ||
         (mainTr.hops && mainTr.hops.length) || mainTr.summary ||
-        (altTr.hops && altTr.hops.length) || altTr.summary
+        (altTr.hops && altTr.hops.length) || altTr.summary ||
+        (nskTr.hops && nskTr.hops.length) || nskTr.summary
       );
       if (hasAnyTrace && window._tracePanelOpen) {
         tBox.classList.add("open");
@@ -1656,11 +1659,14 @@
 
         const mainP = vp.ping_ms != null ? `${vp.ping_ms}ms` : "--";
         const compP = vp.compare_ping_ms != null ? `${vp.compare_ping_ms}ms` : "--";
+        const nskP = vp.nsk_ping_ms != null ? `${vp.nsk_ping_ms}ms` : "--";
         const mainSpin = mainTr.running ? " ..." : "";
         const altSpin = altTr.running ? " ..." : "";
+        const nskSpin = nskTr.running ? " ..." : "";
         document.getElementById("traceCompare").innerHTML =
-          `<button type="button" class="trace-node-btn ${curView === "main" ? "active" : ""}" onclick="selectTraceView('main')">Main (.35): <b>${mainP}</b>${mainSpin}</button>` +
-          `<button type="button" class="trace-node-btn ${curView === "alt" ? "active" : ""}" onclick="selectTraceView('alt')">Alt (.160): <b>${compP}</b>${altSpin}</button>`;
+          `<button type="button" class="trace-node-btn ${curView === "main" ? "active" : ""}" onclick="selectTraceView('main')">Main (.35)<br><b>${mainP}</b>${mainSpin}</button>` +
+          `<button type="button" class="trace-node-btn ${curView === "alt" ? "active" : ""}" onclick="selectTraceView('alt')">Alt (.160)<br><b>${compP}</b>${altSpin}</button>` +
+          `<button type="button" class="trace-node-btn ${curView === "nsk" ? "active" : ""}" onclick="selectTraceView('nsk')">NSK (.199)<br><b>${nskP}</b>${nskSpin}</button>`;
         document.getElementById("traceNodeNote").textContent = t.traceNodeNote;
 
         const retraceBtn = document.getElementById("btnRetraceVvo");
@@ -2350,7 +2356,9 @@
       ctx.restore(); // end map clip
 
       // Layer 7: Cyber Telemetry HUD Overlays
-      const nodeLbl = data.view === "alt" ? "ALT (5.101.218.160)" : "MAIN (5.101.218.35)";
+      const nodeLbl = data.view === "alt"
+        ? "ALT (5.101.218.160)"
+        : (data.view === "nsk" ? "NSK (146.185.199.1)" : "MAIN (5.101.218.35)");
       const vp = data.vp || {};
       const det = data.details || {};
       if (posterMode) {
@@ -2364,7 +2372,13 @@
 
         ctx.fillStyle = "#ffffff";
         ctx.font = "800 21px Arial, sans-serif";
-        ctx.fillText("PATHFINDER  //  VLADIVOSTOK ROUTE RADAR", 28, 32);
+        ctx.fillText(
+          data.view === "nsk"
+            ? "PATHFINDER  //  NOVOSIBIRSK ROUTE RADAR"
+            : "PATHFINDER  //  VLADIVOSTOK ROUTE RADAR",
+          28,
+          32
+        );
         ctx.fillStyle = "#9ca3af";
         ctx.font = "bold 12.5px monospace";
         const mainP = vp.ping_ms != null ? `${vp.ping_ms}ms` : "--";
@@ -2599,12 +2613,16 @@
       const vp = d.vp || {};
       const mainP = vp.ping_ms != null ? `${vp.ping_ms}ms` : "--";
       const altP = vp.compare_ping_ms != null ? `${vp.compare_ping_ms}ms` : "--";
+      const nskP = vp.nsk_ping_ms != null ? `${vp.nsk_ping_ms}ms` : "--";
       const btnM = document.getElementById("fmBtnMain");
       const btnA = document.getElementById("fmBtnAlt");
+      const btnN = document.getElementById("fmBtnNsk");
       btnM.textContent = `Main (.35): ${mainP}`;
       btnA.textContent = `Alt (.160): ${altP}`;
-      btnM.classList.toggle("active", d.view !== "alt");
+      btnN.textContent = `NSK (.199): ${nskP}`;
+      btnM.classList.toggle("active", d.view === "main");
       btnA.classList.toggle("active", d.view === "alt");
+      btnN.classList.toggle("active", d.view === "nsk");
 
       const ratio = d.directKm > 50 ? (d.distKm / d.directKm) : 1;
       document.getElementById("fullMapBadge").textContent = d.distKm > 0
@@ -2678,7 +2696,7 @@
           title: ja ? "全体ルート診断" : "ROUTE OVERVIEW",
           status,
           badge,
-          node: `${view === "alt" ? "Alt (.160)" : "Main (.35)"} — ${last.rtt_ms != null ? last.rtt_ms + "ms" : "--"}`,
+          node: `${view === "alt" ? "Alt (.160)" : (view === "nsk" ? "NSK (.199)" : "Main (.35)")} — ${last.rtt_ms != null ? last.rtt_ms + "ms" : "--"}`,
           stats: `Hops: ${pts.length}  |  Path: ${data.distKm.toLocaleString()} km  |  Direct: ${data.directKm.toLocaleString()} km`,
           q: ja ? "なぜこのルートを通る？" : "Why this route?",
           why,
@@ -2710,9 +2728,13 @@
           ? (ja
               ? "実際の CS2 試合サーバーに近いウラジオストク側ノード（5.101.218.160）です。試合中の体感Pingはこの値に近くなります。"
               : "Vladivostok match-cluster node (5.101.218.160). Your actual in-game CS2 ping will closely match this value.")
-          : (ja
-              ? "FACEIT アンチチートが事前Ping測定に使うウラジオストク側ノード（5.101.218.35）です。"
-              : "FACEIT Anti-Cheat pre-match ping probe target in Vladivostok (5.101.218.35).");
+          : (view === "nsk"
+              ? (ja
+                  ? "FACEIT ノヴォシビルスクサーバーと同じ EdgeCenter シベリア拠点（146.185.199.1）です。ノヴォシビルスク許可時の目安Pingになります。"
+                  : "Novosibirsk EdgeCenter datacenter node (146.185.199.1), matching FACEIT Novosibirsk routing & ping.")
+              : (ja
+                  ? "FACEIT アンチチートが事前Ping測定に使うウラジオストク側ノード（5.101.218.35）です。"
+                  : "FACEIT Anti-Cheat pre-match ping probe target in Vladivostok (5.101.218.35)."));
         tip = delta != null && delta >= 80
           ? (ja ? `直前の区間だけで +${delta}ms 増加（大陸横断ファイバー遅延）。ExitLag で劇的に改善する可能性があります。` : `The final hop leg alone added +${delta}ms (long-haul fiber). ExitLag can shortcut this leg.`)
           : (good ? (ja ? "理想的な到着Pingです！" : "Ideal destination latency!") : (ja ? "全体ルートが長い場合は ExitLag を推奨します。" : "Use ExitLag if total ping feels too high."));
@@ -3165,8 +3187,19 @@
       showToast(currentLang === "ja" ? "プロバイダ報告文をコピーしました！" : "Copied ISP support report!");
     }
 
-    function selectTraceView(which) {
-      window._traceView = which === "alt" ? "alt" : "main";
+    async function selectTraceView(which) {
+      window._traceView = ["main", "alt", "nsk"].includes(which) ? which : "main";
+      // NSK is a separate on-demand trace: auto-run once on first click, then stay cached for session
+      if (window._traceView === "nsk") {
+        const nskTr = latestStatus?.vvo_probe?.traces?.nsk || {};
+        const hasNsk = Boolean((nskTr.hops && nskTr.hops.length) || nskTr.summary || nskTr.running);
+        if (!hasNsk) {
+          const res = await api("POST", "/trace-vvo", { target: "nsk" });
+          render(res.status);
+          showToast(currentLang === "ja" ? "ノヴォシビルスク経路を計測中..." : "Tracing Novosibirsk route...");
+          return;
+        }
+      }
       if (latestStatus) render(latestStatus);
     }
 
@@ -3174,9 +3207,14 @@
       window._tracePanelOpen = true;
       if (!window._traceView) window._traceView = "main";
       document.getElementById("traceBox").classList.add("open");
-      const res = await api("POST", "/trace-vvo", { target: "both" });
+      const target = window._traceView === "nsk" ? "nsk" : "both";
+      const res = await api("POST", "/trace-vvo", { target });
       render(res.status);
-      showToast(currentLang === "ja" ? "Main & Alt の経路を同時計測中..." : "Tracing Main & Alt routes in parallel...");
+      showToast(
+        target === "nsk"
+          ? (currentLang === "ja" ? "ノヴォシビルスク経路を再計測中..." : "Re-tracing Novosibirsk route...")
+          : (currentLang === "ja" ? "Main & Alt の経路を同時計測中..." : "Tracing Main & Alt routes in parallel...")
+      );
     }
 
     async function traceVvoNow() {
