@@ -1760,39 +1760,93 @@
     }
 
     // =========================================================================
-    // Offline Interactive Cyber World Route Map + High-Res PNG Poster Exporter
+    // HD Cyber World Route Radar (CartoDB Dark Matter Tiles + Great-Circle Arcs)
     // =========================================================================
-    const WORLD_LAND = [
-      // North America
-      [[-168,66],[-162,70],[-140,70],[-125,70],[-110,68],[-95,69],[-80,63],[-64,60],[-55,52],[-60,46],[-67,45],[-71,41],[-75,35],[-81,31],[-81,25],[-83,29],[-90,29],[-97,26],[-97,20],[-87,21],[-83,10],[-78,8],[-84,9],[-92,15],[-105,20],[-112,28],[-117,32],[-124,40],[-124,49],[-135,57],[-150,60],[-162,55],[-166,60]],
-      // Greenland
-      [[-52,60],[-43,60],[-34,68],[-20,76],[-28,82],[-55,82],[-72,77],[-58,70]],
-      // South America
-      [[-78,9],[-72,12],[-62,10],[-50,2],[-35,-6],[-38,-14],[-41,-22],[-48,-26],[-54,-34],[-64,-41],[-67,-54],[-73,-53],[-75,-46],[-71,-30],[-70,-18],[-81,-5],[-79,2]],
-      // Eurasia (Europe + Russia + Middle East + Asia)
-      [[-9,37],[-9,43],[-2,43],[-4,48],[2,51],[8,54],[10,58],[5,60],[10,64],[18,69],[28,71],[42,67],[55,69],[70,73],[95,76],[115,74],[138,71],[162,69],[178,66],[168,60],[162,56],[156,51],[142,54],[135,44],[131,42],[129,35],[126,37],[122,40],[118,38],[122,31],[119,24],[114,22],[108,21],[109,12],[103,1],[100,6],[98,16],[90,22],[80,14],[77,8],[72,20],[66,25],[57,25],[50,29],[56,22],[52,16],[44,12],[39,21],[35,29],[36,37],[27,37],[26,41],[22,37],[18,40],[13,45],[16,40],[10,44],[4,43],[-5,36]],
-      // UK & Ireland
-      [[-6,50],[1,51],[2,53],[-2,58],[-6,58],[-5,54]],
-      [[-10,52],[-6,52],[-6,55],[-10,55]],
-      // Japan (Honshu / Hokkaido / Kyushu)
-      [[130,31],[131,34],[136,34],[140,35],[141,38],[141,41],[139,40],[136,37],[132,35],[130,33]],
-      [[140,42],[145,43],[144,45],[141,45],[140,43]],
-      // Sakhalin
-      [[142,46],[144,49],[143,54],[142,53],[141,49]],
-      // Africa
-      [[-17,15],[-12,28],[-5,36],[10,37],[12,33],[25,32],[33,31],[39,20],[43,12],[51,11],[41,-2],[40,-15],[35,-24],[28,-33],[18,-34],[15,-22],[12,-12],[9,4],[2,6],[-8,5],[-16,11]],
-      // Madagascar
-      [[44,-25],[47,-25],[50,-15],[48,-12],[44,-18]],
-      // SE Asia Islands (Sumatra / Java / Borneo / Philippines)
-      [[95,5],[105,-6],[106,-7],[114,-8],[114,-7],[105,-5],[96,2]],
-      [[109,1],[117,6],[119,1],[115,-3],[110,-3]],
-      [[120,14],[122,18],[125,12],[123,7],[120,10]],
-      // Australia & New Zealand
-      [[114,-22],[122,-17],[131,-12],[136,-12],[142,-11],[146,-18],[153,-28],[150,-37],[141,-38],[132,-32],[122,-34],[115,-34],[113,-26]],
-      [[167,-46],[172,-43],[178,-37],[174,-36],[171,-41]]
+    const FACEIT_NODES = [
+      { name: "Vladivostok", lat: 43.1155, lon: 131.8855, key: "vladivostok", kind: "city" },
+      { name: "Novosibirsk", lat: 55.0411, lon: 82.9344, key: "novosibirsk", kind: "city" },
+      { name: "Yekaterinburg", lat: 56.8389, lon: 60.6057, key: "yekaterinburg", kind: "city" },
+      { name: "Moscow", lat: 55.7558, lon: 37.6173, key: "moscow", kind: "city" },
+      { name: "Kazakhstan", lat: 51.1694, lon: 71.4491, key: "kazakhstan", kind: "country" },
+      { name: "Finland", lat: 60.1695, lon: 24.9354, key: "finland", kind: "country" },
+      { name: "Sweden", lat: 59.3293, lon: 18.0686, key: "sweden", kind: "country" },
+      { name: "Germany", lat: 50.1109, lon: 8.6821, key: "germany", kind: "country" },
+      { name: "Poland", lat: 52.2297, lon: 21.0122, key: "poland", kind: "country" },
+      { name: "Netherlands", lat: 52.3676, lon: 4.9041, key: "the netherlands", kind: "country" },
+      { name: "UK", lat: 51.5074, lon: -0.1278, key: "united kingdom", kind: "country" },
+      { name: "France", lat: 48.8566, lon: 2.3522, key: "france", kind: "country" },
+      { name: "Spain", lat: 40.4168, lon: -3.7038, key: "spain", kind: "country" },
+      { name: "Romania", lat: 44.4268, lon: 26.1025, key: "romania", kind: "country" },
+      { name: "Turkey", lat: 41.0082, lon: 28.9784, key: "turkey", kind: "country" }
     ];
 
-    window._routeMapData = { points: [], view: "main", summary: "", vp: {}, distKm: 0, directKm: 0 };
+    const TILE_CACHE = new Map();
+    const TILE_SUBS = ["a", "b", "c", "d"];
+
+    function getMapTile(z, x, y) {
+      const n = 1 << z;
+      if (y < 0 || y >= n) return null;
+      const wx = ((x % n) + n) % n;
+      const key = `${z}/${wx}/${y}`;
+      let entry = TILE_CACHE.get(key);
+      if (entry) return entry.ready ? entry.img : null;
+
+      if (TILE_CACHE.size > 260) {
+        const firstKey = TILE_CACHE.keys().next().value;
+        TILE_CACHE.delete(firstKey);
+      }
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      const sub = TILE_SUBS[(wx + y) & 3];
+      entry = { img, ready: false, failed: false };
+      TILE_CACHE.set(key, entry);
+      img.onload = () => { entry.ready = true; };
+      img.onerror = () => { entry.failed = true; };
+      img.src = `https://${sub}.basemaps.cartocdn.com/dark_all/${z}/${wx}/${y}.png`;
+      return null;
+    }
+
+    function lonLatToNorm(lon, lat) {
+      const x = (lon + 180) / 360;
+      const cl = Math.max(-82, Math.min(82, lat));
+      const rad = (cl * Math.PI) / 180;
+      const y = (1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2;
+      return [x, y];
+    }
+
+    function greatCircleCoords(lat1, lon1, lat2, lon2, steps) {
+      const toRad = d => (d * Math.PI) / 180;
+      const toDeg = r => (r * 180) / Math.PI;
+      const p1 = toRad(lat1), l1 = toRad(lon1);
+      const p2 = toRad(lat2), l2 = toRad(lon2);
+      const x1 = Math.cos(p1) * Math.cos(l1), y1 = Math.cos(p1) * Math.sin(l1), z1 = Math.sin(p1);
+      const x2 = Math.cos(p2) * Math.cos(l2), y2 = Math.cos(p2) * Math.sin(l2), z2 = Math.sin(p2);
+      const dot = Math.max(-1, Math.min(1, x1 * x2 + y1 * y2 + z1 * z2));
+      const omega = Math.acos(dot);
+      const out = [];
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        let x, y, z;
+        if (omega < 1e-4) {
+          x = x1 + (x2 - x1) * t;
+          y = y1 + (y2 - y1) * t;
+          z = z1 + (z2 - z1) * t;
+        } else {
+          const sinO = Math.sin(omega);
+          const a = Math.sin((1 - t) * omega) / sinO;
+          const b = Math.sin(t * omega) / sinO;
+          x = a * x1 + b * x2;
+          y = a * y1 + b * y2;
+          z = a * z1 + b * z2;
+        }
+        const lat = toDeg(Math.atan2(z, Math.hypot(x, y)));
+        const lon = toDeg(Math.atan2(y, x));
+        out.push([lon, lat]);
+      }
+      return out;
+    }
+
+    window._routeMapData = { points: [], view: "main", summary: "", vp: {}, details: {}, distKm: 0, directKm: 0 };
     window._routeMapAnimId = null;
 
     function haversineKm(lat1, lon1, lat2, lon2) {
@@ -1853,6 +1907,7 @@
         points: pts,
         view: curView,
         summary: activeTr.summary || "",
+        details: activeTr.details || {},
         checkedAt: activeTr.checked_at || "",
         vp: vp || {},
         distKm: Math.round(distKm),
@@ -1885,84 +1940,116 @@
       if (window._fullMapOpen) renderFullMapHud();
     }
 
-    function projectLonLat(lon, lat, padX, padY, mapW, mapH) {
-      // Shift longitude slightly so Eurasia & Americas both fit cleanly (-170..+190 -> 0..360)
-      let adj = lon;
-      const x = padX + ((adj + 180) / 360) * mapW;
-      const clampedLat = Math.max(-60, Math.min(82, lat));
-      const y = padY + ((82 - clampedLat) / (82 - (-60))) * mapH;
-      return [x, y];
+    function getMapViewport(W, H, cam, posterMode) {
+      const topBar = posterMode ? 70 : 0;
+      const botBar = posterMode ? 74 : 0;
+      const viewH = H - topBar - botBar;
+      const baseWorld = Math.max(W * 0.96, viewH * 1.55);
+      const scale = cam ? cam.scale : 1;
+      const worldPx = baseWorld * scale;
+      // Default center around lon=35E, lat=42N (frames USA, Europe, Baku, Russia, Japan nicely)
+      const [cNx, cNy] = lonLatToNorm(30, 40);
+      const defaultOx = W / 2 - cNx * baseWorld;
+      const defaultOy = topBar + viewH / 2 - cNy * baseWorld;
+      const ox = cam ? (defaultOx * scale + cam.tx) : defaultOx;
+      const oy = cam ? (defaultOy * scale + cam.ty) : defaultOy;
+      return { baseWorld, worldPx, ox, oy, topBar, botBar, viewH, defaultOx, defaultOy };
     }
 
     function drawWorldRoute(ctx, W, H, data, phase, posterMode, cam) {
       const hasCam = !!cam;
-      const scale = hasCam ? cam.scale : 1;
-      const tx = hasCam ? cam.tx : 0;
-      const ty = hasCam ? cam.ty : 0;
-      const padX = posterMode ? 36 : (hasCam ? 20 : 10);
-      const padTop = posterMode ? 76 : (hasCam ? 20 : 24);
-      const padBot = posterMode ? 78 : (hasCam ? 20 : 16);
-      const mapW = W - padX * 2;
-      const mapH = H - padTop - padBot;
+      const vpGeom = getMapViewport(W, H, cam, posterMode);
+      const { worldPx, ox, oy, topBar, botBar, viewH } = vpGeom;
 
       const toScreen = (lon, lat) => {
-        const [bx, by] = projectLonLat(lon, lat, padX, padTop, mapW, mapH);
-        return [bx * scale + tx, by * scale + ty];
+        const [nx, ny] = lonLatToNorm(lon, lat);
+        return [ox + nx * worldPx, oy + ny * worldPx];
       };
 
-      // Background
-      ctx.fillStyle = "#0b0c10";
+      // Deep ocean background
+      ctx.fillStyle = "#090b10";
       ctx.fillRect(0, 0, W, H);
 
-      // Subtle radial glow
-      const bgGrad = ctx.createRadialGradient(W * 0.55, H * 0.45, 20, W * 0.55, H * 0.45, W * 0.65);
-      bgGrad.addColorStop(0, "rgba(38, 46, 66, 0.22)");
-      bgGrad.addColorStop(1, "rgba(11, 12, 16, 0)");
-      ctx.fillStyle = bgGrad;
-      ctx.fillRect(0, 0, W, H);
-
-      // Lat / Lon graticule + Land polygons under camera transform (razor-sharp at any zoom)
+      // Clip map area (for poster mode top/bottom bars)
       ctx.save();
-      if (hasCam) {
-        ctx.translate(tx, ty);
-        ctx.scale(scale, scale);
+      ctx.beginPath();
+      ctx.rect(0, topBar, W, viewH);
+      ctx.clip();
+
+      // Render HD CartoDB Dark Matter Tiles
+      const z = Math.max(1, Math.min(8, Math.round(Math.log2(worldPx / 256))));
+      const nTiles = 1 << z;
+      const tilePx = worldPx / nTiles;
+      const startCol = Math.floor(-ox / tilePx) - 1;
+      const endCol = Math.ceil((W - ox) / tilePx) + 1;
+      const startRow = Math.max(0, Math.floor((topBar - oy) / tilePx) - 1);
+      const endRow = Math.min(nTiles - 1, Math.ceil((topBar + viewH - oy) / tilePx) + 1);
+
+      for (let ty = startRow; ty <= endRow; ty++) {
+        for (let tx = startCol; tx <= endCol; tx++) {
+          const img = getMapTile(z, tx, ty);
+          const dx = ox + tx * tilePx;
+          const dy = oy + ty * tilePx;
+          if (img) {
+            ctx.drawImage(img, dx, dy, tilePx + 0.6, tilePx + 0.6);
+          } else {
+            // Subtle dark fallback grid while tile streams in
+            ctx.strokeStyle = "rgba(255, 255, 255, 0.03)";
+            ctx.lineWidth = 1;
+            ctx.strokeRect(dx, dy, tilePx, tilePx);
+          }
+        }
       }
 
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.05)";
-      ctx.lineWidth = 1 / scale;
-      const lonStep = scale >= 3 ? 15 : 30;
-      const latStep = scale >= 3 ? 15 : 30;
-      for (let lon = -180; lon <= 180; lon += lonStep) {
-        const [x] = projectLonLat(lon, 0, padX, padTop, mapW, mapH);
-        ctx.beginPath();
-        ctx.moveTo(x, padTop);
-        ctx.lineTo(x, padTop + mapH);
-        ctx.stroke();
+      // Subtle cyber dark-blue tint & vignette over tiles so neon arcs pop cleanly
+      ctx.fillStyle = "rgba(7, 10, 16, 0.28)";
+      ctx.fillRect(0, topBar, W, viewH);
+
+      // Subtle lat/lon radar grid overlay
+      ctx.strokeStyle = "rgba(96, 165, 250, 0.055)";
+      ctx.lineWidth = 1;
+      for (let lon = -150; lon <= 180; lon += 30) {
+        const [gx] = toScreen(lon, 0);
+        if (gx >= 0 && gx <= W) {
+          ctx.beginPath();
+          ctx.moveTo(gx, topBar);
+          ctx.lineTo(gx, topBar + viewH);
+          ctx.stroke();
+        }
       }
-      for (let lat = -60; lat <= 80; lat += latStep) {
-        const [, y] = projectLonLat(0, lat, padX, padTop, mapW, mapH);
-        ctx.beginPath();
-        ctx.moveTo(padX, y);
-        ctx.lineTo(padX + mapW, y);
-        ctx.stroke();
+      for (let lat = -30; lat <= 75; lat += 15) {
+        const [, gy] = toScreen(0, lat);
+        if (gy >= topBar && gy <= topBar + viewH) {
+          ctx.beginPath();
+          ctx.moveTo(0, gy);
+          ctx.lineTo(W, gy);
+          ctx.stroke();
+        }
       }
 
-      // Land polygons
-      ctx.fillStyle = "#181b22";
-      ctx.strokeStyle = "#32394a";
-      ctx.lineWidth = (posterMode ? 1.4 : (hasCam ? 1.3 : 1)) / scale;
-      for (const poly of WORLD_LAND) {
+      // Layer 1: FACEIT Server Network Nodes (subtle red = banned, green = allowed)
+      const st = latestStatus || {};
+      const delCities = lowerSet(st.delayed_rules?.cities);
+      const delCountries = lowerSet(st.delayed_rules?.countries);
+      const bypCities = lowerSet(st.bypass_cities);
+      for (const fn of FACEIT_NODES) {
+        const [fx, fy] = toScreen(fn.lon, fn.lat);
+        if (fx < -20 || fx > W + 20 || fy < topBar - 20 || fy > topBar + viewH + 20) continue;
+        const isAllowed = fn.key === "vladivostok"
+          ? (bypCities.has("vladivostok") || !delCities.has("vladivostok"))
+          : (fn.kind === "city" ? !delCities.has(fn.key) : !delCountries.has(fn.key));
+        ctx.save();
+        ctx.fillStyle = isAllowed ? "rgba(74, 222, 128, 0.75)" : "rgba(248, 113, 113, 0.45)";
         ctx.beginPath();
-        poly.forEach(([lon, lat], idx) => {
-          const [x, y] = projectLonLat(lon, lat, padX, padTop, mapW, mapH);
-          if (idx === 0) ctx.moveTo(x, y);
-          else ctx.lineTo(x, y);
-        });
-        ctx.closePath();
+        ctx.arc(fx, fy, hasCam || posterMode ? 3.2 : 2.1, 0, Math.PI * 2);
         ctx.fill();
-        ctx.stroke();
+        if (hasCam && cam.scale >= 2.0) {
+          ctx.fillStyle = isAllowed ? "rgba(134, 239, 172, 0.7)" : "rgba(248, 113, 113, 0.55)";
+          ctx.font = "10px monospace";
+          ctx.fillText(fn.name, fx + 5, fy + 3);
+        }
+        ctx.restore();
       }
-      ctx.restore();
 
       const pts = data.points || [];
       const proj = pts.map(p => {
@@ -1973,74 +2060,123 @@
         cam._lastProjected = proj;
       }
 
-      // Draw ideal direct line (dashed green) between first hop and final destination
+      // Layer 2: Ideal Direct Great-Circle Arc (dashed neon green)
       if (proj.length >= 2) {
-        const p0 = proj[0];
-        const pEnd = proj[proj.length - 1];
+        const p0 = pts[0];
+        const pEnd = pts[pts.length - 1];
+        const gcDirect = greatCircleCoords(p0.lat, p0.lon, pEnd.lat, pEnd.lon, 32).map(([lo, la]) => toScreen(lo, la));
         ctx.save();
         ctx.setLineDash(posterMode || hasCam ? [8, 6] : [5, 4]);
-        ctx.strokeStyle = "rgba(74, 222, 128, 0.48)";
-        ctx.lineWidth = posterMode || hasCam ? 2.2 : 1.5;
+        ctx.strokeStyle = "rgba(74, 222, 128, 0.55)";
+        ctx.lineWidth = posterMode || hasCam ? 2.0 : 1.4;
         ctx.beginPath();
-        ctx.moveTo(p0.x, p0.y);
-        const mx = (p0.x + pEnd.x) / 2;
-        const my = (p0.y + pEnd.y) / 2 - Math.min(70, Math.hypot(pEnd.x - p0.x, pEnd.y - p0.y) * 0.14);
-        ctx.quadraticCurveTo(mx, my, pEnd.x, pEnd.y);
+        gcDirect.forEach(([x, y], i) => {
+          if (i === 0 || Math.abs(x - gcDirect[i - 1][0]) > worldPx * 0.45) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
         ctx.stroke();
         ctx.restore();
       }
 
-      // Draw actual route segments (curved arcs in crisp screen space)
-      const segs = [];
-      for (let i = 1; i < proj.length; i++) {
-        const a = proj[i - 1];
-        const b = proj[i];
-        const distPx = Math.hypot(b.x - a.x, b.y - a.y);
-        const mx = (a.x + b.x) / 2;
-        const my = (a.y + b.y) / 2 - Math.min(posterMode || hasCam ? 95 : 38, distPx * 0.22);
+      // Layer 3: Actual Route Great-Circle Arcs + Animated Packet Pulses + Delta Badges
+      const allArcPaths = [];
+      for (let i = 1; i < pts.length; i++) {
+        const a = pts[i - 1];
+        const b = pts[i];
+        const rawGc = greatCircleCoords(a.lat, a.lon, b.lat, b.lon, 30);
+        const screenPts = rawGc.map(([lo, la]) => toScreen(lo, la));
         const rtt = b.rtt_ms != null ? b.rtt_ms : 0;
         const col = rtt >= 120 ? "#f87171" : (rtt >= 50 ? "#facc15" : "#4ade80");
-        segs.push({ a, b, mx, my, col });
+        const delta = (a.rtt_ms != null && b.rtt_ms != null) ? (b.rtt_ms - a.rtt_ms) : null;
+        allArcPaths.push({ screenPts, col, delta });
 
+        // Outer neon glow
         ctx.save();
         ctx.strokeStyle = col;
-        ctx.globalAlpha = 0.24;
-        ctx.lineWidth = posterMode || hasCam ? 7 : 5;
+        ctx.globalAlpha = 0.25;
+        ctx.lineWidth = posterMode || hasCam ? 8 : 5;
         ctx.beginPath();
-        ctx.moveTo(a.x, a.y);
-        ctx.quadraticCurveTo(mx, my, b.x, b.y);
+        screenPts.forEach(([x, y], k) => {
+          if (k === 0 || Math.abs(x - screenPts[k - 1][0]) > worldPx * 0.45) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
         ctx.stroke();
 
-        ctx.globalAlpha = 0.95;
+        // Crisp inner core
+        ctx.globalAlpha = 0.96;
         ctx.lineWidth = posterMode || hasCam ? 2.6 : 1.9;
         ctx.beginPath();
-        ctx.moveTo(a.x, a.y);
-        ctx.quadraticCurveTo(mx, my, b.x, b.y);
+        screenPts.forEach(([x, y], k) => {
+          if (k === 0 || Math.abs(x - screenPts[k - 1][0]) > worldPx * 0.45) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
         ctx.stroke();
         ctx.restore();
+
+        // Segment midpoint delta badge (+56ms / +128ms) in fullscreen & poster
+        if ((hasCam || posterMode) && delta != null && delta >= 25) {
+          const mid = screenPts[Math.floor(screenPts.length / 2)];
+          const dTxt = `+${delta}ms`;
+          ctx.save();
+          ctx.font = "bold 10.5px monospace";
+          const dw = ctx.measureText(dTxt).width;
+          ctx.fillStyle = "rgba(11, 13, 18, 0.88)";
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 1;
+          ctx.fillRect(mid[0] - dw / 2 - 5, mid[1] - 9, dw + 10, 15);
+          ctx.strokeRect(mid[0] - dw / 2 - 5, mid[1] - 9, dw + 10, 15);
+          ctx.fillStyle = col;
+          ctx.fillText(dTxt, mid[0] - dw / 2, mid[1] + 2);
+          ctx.restore();
+        }
       }
 
-      // Animated pulse dot travelling along route
-      if (!posterMode && segs.length > 0) {
-        const total = segs.length;
-        const pos = (phase * total) % total;
-        const idx = Math.floor(pos);
-        const t = pos - idx;
-        const s = segs[idx];
-        const inv = 1 - t;
-        const px = inv * inv * s.a.x + 2 * inv * t * s.mx + t * t * s.b.x;
-        const py = inv * inv * s.a.y + 2 * inv * t * s.my + t * t * s.b.y;
+      // Layer 4: Multi-pulse glowing packet stream racing along the route
+      if (!posterMode && allArcPaths.length > 0) {
+        const totalSegs = allArcPaths.length;
+        const pulseCount = hasCam ? 3 : 2;
+        for (let k = 0; k < pulseCount; k++) {
+          const pPhase = (phase + k / pulseCount) % 1;
+          const pos = pPhase * totalSegs;
+          const segIdx = Math.min(totalSegs - 1, Math.floor(pos));
+          const frac = pos - segIdx;
+          const seg = allArcPaths[segIdx];
+          const ptIdx = Math.min(seg.screenPts.length - 1, Math.floor(frac * (seg.screenPts.length - 1)));
+          const [px, py] = seg.screenPts[ptIdx];
+          ctx.save();
+          ctx.fillStyle = "#ffffff";
+          ctx.shadowColor = seg.col;
+          ctx.shadowBlur = hasCam ? 16 : 11;
+          ctx.beginPath();
+          ctx.arc(px, py, hasCam ? 4.4 : 3.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+
+      // Layer 5: Rotating Radar Sweep Ring on Final Destination (Vladivostok)
+      if (proj.length > 0) {
+        const pEnd = proj[proj.length - 1];
+        const sweepR = posterMode || hasCam ? 34 : 18;
         ctx.save();
-        ctx.fillStyle = "#ffffff";
-        ctx.shadowColor = s.col;
-        ctx.shadowBlur = hasCam ? 16 : 12;
+        ctx.strokeStyle = "rgba(74, 222, 128, 0.25)";
+        ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.arc(px, py, hasCam ? 4.8 : 3.6, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.arc(pEnd.x, pEnd.y, sweepR, 0, Math.PI * 2);
+        ctx.stroke();
+        if (!posterMode) {
+          const ang = phase * Math.PI * 2;
+          ctx.fillStyle = "rgba(74, 222, 128, 0.14)";
+          ctx.beginPath();
+          ctx.moveTo(pEnd.x, pEnd.y);
+          ctx.arc(pEnd.x, pEnd.y, sweepR, ang, ang + 0.65);
+          ctx.closePath();
+          ctx.fill();
+        }
         ctx.restore();
       }
 
-      // Draw hop nodes & non-overlapping labels
+      // Layer 6: Hop Nodes & Clean Anti-Overlap City Labels
       const placedLabels = [];
       proj.forEach((p, idx) => {
         const isFirst = idx === 0;
@@ -2050,11 +2186,11 @@
         const col = isLast ? "#4ade80" : (rtt >= 120 ? "#f87171" : (rtt >= 50 ? "#facc15" : "#60a5fa"));
 
         if (isLast || isFocused) {
-          const ringR = (posterMode || hasCam ? 12 : 7) + (posterMode ? 0 : (phase * 16) % 16);
+          const ringR = (posterMode || hasCam ? 11 : 7) + (posterMode ? 0 : (phase * 18) % 18);
           ctx.save();
           ctx.strokeStyle = isFocused ? "#ffffff" : col;
-          ctx.globalAlpha = posterMode ? 0.45 : Math.max(0.08, 0.8 - (ringR / 28));
-          ctx.lineWidth = isFocused ? 2.5 : (posterMode || hasCam ? 2 : 1.5);
+          ctx.globalAlpha = posterMode ? 0.5 : Math.max(0.08, 0.85 - (ringR / 30));
+          ctx.lineWidth = isFocused ? 2.4 : 1.8;
           ctx.beginPath();
           ctx.arc(p.x, p.y, ringR, 0, Math.PI * 2);
           ctx.stroke();
@@ -2063,11 +2199,11 @@
 
         ctx.save();
         ctx.fillStyle = isFocused ? "#ffffff" : col;
-        ctx.strokeStyle = "#0b0c10";
+        ctx.strokeStyle = "#090b10";
         ctx.lineWidth = posterMode || hasCam ? 2.2 : 1.6;
         const radius = isFocused
           ? 7.5
-          : (isLast || isFirst ? (posterMode || hasCam ? 6.2 : 4.5) : (posterMode || hasCam ? 4.8 : 3.4));
+          : (isLast || isFirst ? (posterMode || hasCam ? 6.0 : 4.4) : (posterMode || hasCam ? 4.8 : 3.4));
         ctx.beginPath();
         ctx.arc(p.x, p.y, radius, 0, Math.PI * 2);
         ctx.fill();
@@ -2077,40 +2213,55 @@
         const txt = hasCam
           ? `#${p.hop} ${p.label}${p.rtt_ms != null ? " " + p.rtt_ms + "ms" : ""}`
           : (p.rtt_ms != null ? `${p.label} ${p.rtt_ms}ms` : p.label);
-        ctx.font = posterMode || hasCam ? "bold 12.5px monospace" : "bold 10.5px monospace";
+        ctx.font = posterMode || hasCam ? "bold 12px monospace" : "bold 10px monospace";
         const tw = ctx.measureText(txt).width;
         let lx = p.x + 9;
         let ly = p.y - 8;
-        if (lx + tw > W - 12) lx = p.x - tw - 9;
-        if (ly < 20) ly = p.y + 18;
+        if (lx + tw > W - 14) lx = p.x - tw - 9;
+        if (ly < topBar + 18) ly = p.y + 18;
         for (const prev of placedLabels) {
-          if (Math.abs(lx - prev.x) < tw + 6 && Math.abs(ly - prev.y) < (posterMode || hasCam ? 17 : 13)) {
-            ly += (posterMode || hasCam ? 17 : 13);
+          if (Math.abs(lx - prev.x) < tw + 8 && Math.abs(ly - prev.y) < (posterMode || hasCam ? 18 : 13)) {
+            ly += (posterMode || hasCam ? 18 : 13);
           }
         }
         placedLabels.push({ x: lx, y: ly });
 
         ctx.save();
-        ctx.fillStyle = isFocused ? "rgba(255, 255, 255, 0.92)" : "rgba(11, 12, 16, 0.82)";
-        ctx.fillRect(lx - 4, ly - (posterMode || hasCam ? 11 : 9), tw + 8, posterMode || hasCam ? 16 : 12);
-        ctx.fillStyle = isFocused ? "#0b0c10" : (isLast ? "#86efac" : "#e5e7eb");
+        ctx.fillStyle = isFocused ? "rgba(255, 255, 255, 0.94)" : "rgba(10, 12, 18, 0.86)";
+        ctx.strokeStyle = isFocused ? "#ffffff" : "rgba(255,255,255,0.14)";
+        ctx.lineWidth = 1;
+        const bx = lx - 4, by = ly - (posterMode || hasCam ? 11 : 9), bw = tw + 8, bh = posterMode || hasCam ? 16 : 12;
+        ctx.fillRect(bx, by, bw, bh);
+        ctx.strokeRect(bx, by, bw, bh);
+        ctx.fillStyle = isFocused ? "#090b10" : (isLast ? "#86efac" : "#f3f4f6");
         ctx.fillText(txt, lx, ly);
         ctx.restore();
       });
 
-      // Top HUD bar
+      ctx.restore(); // end map clip
+
+      // Layer 7: Cyber Telemetry HUD Overlays
       const nodeLbl = data.view === "alt" ? "ALT (5.101.218.160)" : "MAIN (5.101.218.35)";
+      const vp = data.vp || {};
+      const det = data.details || {};
       if (posterMode) {
+        ctx.fillStyle = "#0d0f16";
+        ctx.fillRect(0, 0, W, topBar);
+        ctx.strokeStyle = "#242836";
+        ctx.beginPath();
+        ctx.moveTo(0, topBar);
+        ctx.lineTo(W, topBar);
+        ctx.stroke();
+
         ctx.fillStyle = "#ffffff";
-        ctx.font = "800 22px Arial, sans-serif";
-        ctx.fillText("PATHFINDER  //  VLADIVOSTOK ROUTE RADAR", padX, 34);
+        ctx.font = "800 21px Arial, sans-serif";
+        ctx.fillText("PATHFINDER  //  VLADIVOSTOK ROUTE RADAR", 28, 32);
         ctx.fillStyle = "#9ca3af";
-        ctx.font = "bold 13px monospace";
-        const vp = data.vp || {};
+        ctx.font = "bold 12.5px monospace";
         const mainP = vp.ping_ms != null ? `${vp.ping_ms}ms` : "--";
         const altP = vp.compare_ping_ms != null ? `${vp.compare_ping_ms}ms` : "--";
         const nskP = vp.nsk_ping_ms != null ? `${vp.nsk_ping_ms}ms` : "--";
-        ctx.fillText(`TARGET: ${nodeLbl}   |   MAIN: ${mainP}   |   ALT: ${altP}   |   NSK: ${nskP}`, padX, 56);
+        ctx.fillText(`TARGET: ${nodeLbl}   |   MAIN: ${mainP}   |   ALT: ${altP}   |   NSK: ${nskP}`, 28, 54);
 
         if (data.distKm > 0) {
           const ratio = data.directKm > 50 ? (data.distKm / data.directKm) : 1;
@@ -2120,15 +2271,15 @@
           ctx.fillStyle = ratio >= 2.2 ? "#f87171" : "#4ade80";
           ctx.font = "bold 15px monospace";
           const bw = ctx.measureText(badge).width;
-          ctx.fillText(badge, W - padX - bw, 36);
+          ctx.fillText(badge, W - 28 - bw, 38);
         }
 
-        ctx.fillStyle = "#11131a";
-        ctx.fillRect(0, H - padBot + 8, W, padBot - 8);
-        ctx.strokeStyle = "#262933";
+        ctx.fillStyle = "#0d0f16";
+        ctx.fillRect(0, H - botBar, W, botBar);
+        ctx.strokeStyle = "#242836";
         ctx.beginPath();
-        ctx.moveTo(0, H - padBot + 8);
-        ctx.lineTo(W, H - padBot + 8);
+        ctx.moveTo(0, H - botBar);
+        ctx.lineTo(W, H - botBar);
         ctx.stroke();
 
         const names = [];
@@ -2137,18 +2288,62 @@
         }
         ctx.fillStyle = "#facc15";
         ctx.font = "bold 14px monospace";
-        ctx.fillText(data.summary || "Route Trace", padX, H - 42);
+        ctx.fillText(data.summary || "Route Trace", 28, H - 44);
         ctx.fillStyle = "#d1d5db";
-        ctx.font = "13px monospace";
-        ctx.fillText(names.join("  ->  ") || "(no geolocated hops)", padX, H - 18);
+        ctx.font = "12.5px monospace";
+        ctx.fillText(names.join("  ->  ") || "(no geolocated hops)", 28, H - 18);
       } else if (hasCam) {
-        ctx.fillStyle = "rgba(156, 163, 175, 0.75)";
+        // Floating Cyber Telemetry Card (bottom-right)
+        const cardW = 248, cardH = 104;
+        const cx = W - cardW - 16, cy = H - cardH - 16;
+        ctx.save();
+        ctx.fillStyle = "rgba(11, 13, 20, 0.88)";
+        ctx.strokeStyle = "#2b3040";
+        ctx.lineWidth = 1;
+        ctx.fillRect(cx, cy, cardW, cardH);
+        ctx.strokeRect(cx, cy, cardW, cardH);
+
+        ctx.fillStyle = "#fff";
         ctx.font = "bold 11px monospace";
-        ctx.fillText(`ZOOM: ${scale.toFixed(1)}x  •  SCROLL TO ZOOM  •  DRAG TO PAN  •  CLICK HOP BELOW TO FOCUS`, 16, H - 14);
-      } else {
-        ctx.fillStyle = "rgba(255,255,255,0.75)";
+        ctx.fillText("TELEMETRY // LIVE", cx + 10, cy + 18);
+        ctx.fillStyle = "#60a5fa";
+        ctx.fillText(`${cam.scale.toFixed(1)}x`, cx + cardW - 36, cy + 18);
+
+        const mainS = vp.ping_ms != null ? `${vp.ping_ms}ms (±${vp.jitter_ms ?? 0}, ${vp.loss_pct ?? 0}%)` : "--";
+        const nskS = vp.nsk_ping_ms != null ? `${vp.nsk_ping_ms}ms (±${vp.nsk_jitter_ms ?? 0}, ${vp.nsk_loss_pct ?? 0}%)` : "--";
+        const botS = det.max_jump_ms >= 50 ? `Hop #${det.max_jump_hop} (+${det.max_jump_ms}ms)` : "None";
+        ctx.font = "10.5px monospace";
+        ctx.fillStyle = "#9ca3af";
+        ctx.fillText(`VVO: `, cx + 10, cy + 38);
+        ctx.fillStyle = "#e5e7eb";
+        ctx.fillText(mainS, cx + 44, cy + 38);
+
+        ctx.fillStyle = "#9ca3af";
+        ctx.fillText(`NSK: `, cx + 10, cy + 54);
+        ctx.fillStyle = "#e5e7eb";
+        ctx.fillText(nskS, cx + 44, cy + 54);
+
+        ctx.fillStyle = "#9ca3af";
+        ctx.fillText(`SPIKE: `, cx + 10, cy + 70);
+        ctx.fillStyle = det.max_jump_ms >= 80 ? "#f87171" : "#4ade80";
+        ctx.fillText(botS, cx + 56, cy + 70);
+
+        // Mini legend
+        ctx.fillStyle = "#4ade80";
+        ctx.fillText("● ALLOW  --- DIRECT", cx + 10, cy + 90);
+        ctx.fillStyle = "#f87171";
+        ctx.fillText("● BAN", cx + 160, cy + 90);
+        ctx.restore();
+
+        ctx.fillStyle = "rgba(156, 163, 175, 0.78)";
         ctx.font = "bold 10.5px monospace";
-        ctx.fillText(`ROUTE RADAR • ${nodeLbl}`, 10, 15);
+        ctx.fillText("SCROLL: ZOOM  •  DRAG: PAN  •  HOVER NODE: INSPECT  •  CLICK HOP BELOW: FLY TO", 16, H - 14);
+      } else {
+        ctx.fillStyle = "rgba(10, 12, 18, 0.75)";
+        ctx.fillRect(6, 5, 195, 16);
+        ctx.fillStyle = "rgba(255,255,255,0.85)";
+        ctx.font = "bold 10px monospace";
+        ctx.fillText(`ROUTE RADAR • ${nodeLbl}`, 10, 16);
       }
     }
 
@@ -2180,13 +2375,11 @@
       const canvas = document.getElementById("fullMapCanvas");
       const w = (canvas && canvas._cssW) || 1000;
       const h = (canvas && canvas._cssH) || 600;
-      const minTx = w - w * scale - 120;
-      const maxTx = 120;
-      const minTy = h - h * scale - 100;
-      const maxTy = 100;
+      const maxX = w * scale * 0.9;
+      const maxY = h * scale * 0.9;
       return [
-        Math.max(minTx, Math.min(maxTx, tx)),
-        Math.max(minTy, Math.min(maxTy, ty))
+        Math.max(-maxX, Math.min(maxX, tx)),
+        Math.max(-maxY, Math.min(maxY, ty))
       ];
     }
 
@@ -2206,7 +2399,7 @@
       const c = window._fullMapCam;
       const px = pivotX != null ? pivotX : w / 2;
       const py = pivotY != null ? pivotY : h / 2;
-      const nextScale = Math.max(1, Math.min(14, c.targetScale * factor));
+      const nextScale = Math.max(1, Math.min(18, c.targetScale * factor));
       const worldX = (px - c.targetTx) / c.targetScale;
       const worldY = (py - c.targetTy) / c.targetScale;
       const [ntx, nty] = clampFullCam(px - worldX * nextScale, py - worldY * nextScale, nextScale);
@@ -2222,10 +2415,13 @@
       const canvas = document.getElementById("fullMapCanvas");
       const w = (canvas && canvas._cssW) || 1000;
       const h = (canvas && canvas._cssH) || 600;
-      const [bx, by] = projectLonLat(p.lon, p.lat, 20, 20, w - 40, h - 40);
+      const geom = getMapViewport(w, h, null, false);
+      const [nx, ny] = lonLatToNorm(p.lon, p.lat);
+      const baseX = geom.defaultOx + nx * geom.baseWorld;
+      const baseY = geom.defaultOy + ny * geom.baseWorld;
       const c = window._fullMapCam;
-      const nextScale = Math.max(4.0, Math.min(6.5, c.targetScale < 3.5 ? 4.5 : c.targetScale));
-      const [ntx, nty] = clampFullCam(w / 2 - bx * nextScale, h / 2 - by * nextScale, nextScale);
+      const nextScale = Math.max(4.5, Math.min(8.0, c.targetScale < 4.0 ? 5.0 : c.targetScale));
+      const [ntx, nty] = clampFullCam(w / 2 - baseX * nextScale, h / 2 - baseY * nextScale, nextScale);
       c.targetScale = nextScale;
       c.targetTx = ntx;
       c.targetTy = nty;
