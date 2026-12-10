@@ -2374,10 +2374,11 @@
 
         if (data.distKm > 0) {
           const ratio = data.directKm > 50 ? (data.distKm / data.directKm) : 1;
-          const badge = ratio >= 2.2
+          const isDetour = ratio >= 1.45 || det.diagnosis_code === "detour" || det.diagnosis_code === "high_jump";
+          const badge = isDetour
             ? `ROUTE: ${data.distKm.toLocaleString()} km  (DETOUR ${ratio.toFixed(1)}x)`
             : `ROUTE: ${data.distKm.toLocaleString()} km  (DIRECT)`;
-          ctx.fillStyle = ratio >= 2.2 ? "#f87171" : "#4ade80";
+          ctx.fillStyle = isDetour ? "#f87171" : "#4ade80";
           ctx.font = "bold 15px monospace";
           const bw = ctx.measureText(badge).width;
           ctx.fillText(badge, W - 28 - bw, 38);
@@ -3043,17 +3044,53 @@
       });
     }
 
-    function saveRouteMapPng() {
+    function loadTilePromise(layer, z, x, y) {
+      const n = 1 << z;
+      if (y < 0 || y >= n) return Promise.resolve();
+      const wx = ((x % n) + n) % n;
+      const key = `${layer}/${z}/${y}/${wx}`;
+      getMapTile(layer, z, x, y);
+      const entry = TILE_CACHE.get(key);
+      if (!entry || entry.ready || entry.failed) return Promise.resolve();
+      return new Promise(resolve => {
+        const done = () => resolve();
+        entry.img.addEventListener("load", done, { once: true });
+        entry.img.addEventListener("error", done, { once: true });
+        setTimeout(done, 2500);
+      });
+    }
+
+    async function saveRouteMapPng() {
       const data = window._routeMapData || {};
       if (!data.points || !data.points.length) {
         showToast(currentLang === "ja" ? "まだマップに表示できるホップがありません" : "No geolocated hops to export yet");
         return;
       }
+      showToast(currentLang === "ja" ? "高画質マップ画像を生成中..." : "Rendering HD route map PNG...");
+      const W = 1280, H = 680;
+      const vpGeom = getMapViewport(W, H, null, true);
+      const z = Math.max(1, Math.min(8, Math.round(Math.log2(vpGeom.worldPx / 256))));
+      const nTiles = 1 << z;
+      const tilePx = vpGeom.worldPx / nTiles;
+      const startCol = Math.floor(-vpGeom.ox / tilePx) - 1;
+      const endCol = Math.ceil((W - vpGeom.ox) / tilePx) + 1;
+      const startRow = Math.max(0, Math.floor((vpGeom.topBar - vpGeom.oy) / tilePx) - 1);
+      const endRow = Math.min(nTiles - 1, Math.ceil((vpGeom.topBar + vpGeom.viewH - vpGeom.oy) / tilePx) + 1);
+
+      const waits = [];
+      for (let ty = startRow; ty <= endRow; ty++) {
+        for (let tx = startCol; tx <= endCol; tx++) {
+          waits.push(loadTilePromise("base", z, tx, ty));
+          waits.push(loadTilePromise("ref", z, tx, ty));
+        }
+      }
+      await Promise.all(waits);
+
       const off = document.createElement("canvas");
-      off.width = 1280;
-      off.height = 680;
+      off.width = W;
+      off.height = H;
       const ctx = off.getContext("2d");
-      drawWorldRoute(ctx, off.width, off.height, data, 0.5, true);
+      drawWorldRoute(ctx, W, H, data, 0.5, true, null);
       const url = off.toDataURL("image/png");
       const a = document.createElement("a");
       a.href = url;
