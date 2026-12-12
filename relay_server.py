@@ -27,6 +27,7 @@ import re
 import secrets
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import threading
@@ -126,7 +127,7 @@ def is_private_or_special_ipv4(ip_str: str) -> bool:
     return False
 
 
-APP_VERSION = "2.1.0-beta"
+APP_VERSION = "2.1.1-beta"
 
 
 def _norm_geo_name(name: str) -> str:
@@ -1989,6 +1990,449 @@ def _packet_proto_and_port(packet: Any) -> Tuple[str, int]:
     return "OTHER", 0
 
 
+def _build_ipv4_udp_raw(
+    src_ip: str,
+    src_port: int,
+    dst_ip: str,
+    dst_port: int,
+    payload: bytes,
+) -> bytes:
+    """Build a minimal valid IPv4 + UDP packet (checksums=0 for WinDivert recalculation)."""
+    udp_len = 8 + len(payload)
+    total_len = 20 + udp_len
+    ip_hdr = struct.pack(
+        "!BBHHHBBH4s4s",
+        0x45,  # Version 4, IHL 5 (20 bytes)
+        0,
+        total_len,
+        random.randint(1, 65535),
+        0x4000,  # Don't Fragment
+        64,  # TTL
+        17,  # Protocol UDP
+        0,  # Header checksum (recalculated by WinDivert)
+        socket.inet_aton(src_ip),
+        socket.inet_aton(dst_ip),
+    )
+    udp_hdr = struct.pack("!HHHH", src_port & 0xFFFF, dst_port & 0xFFFF, udp_len, 0)
+    return ip_hdr + udp_hdr + payload
+
+
+class LocalUdpRedirector:
+    """
+    User-space NAT/DNAT for redirecting outbound UDP traffic destined for target_ip
+    (e.g. 5.101.218.35) to a local UDP listener on 127.0.0.1:<local_port> and injecting
+    replies back inbound as if they came from target_ip:<orig_dst_port> (<1ms RTT).
+
+    Zero loopback recursion: WinDivert uses '!loopback and ip and udp', so local
+    127.0.0.1 proxy/echo sockets are never re-intercepted, while inbound replies are
+    injected directly to the client's original interface with recalculated checksums.
+    """
+
+    def __init__(
+        self,
+        config: Dict[str, Any],
+        save_fn: Callable[[], None],
+    ) -> None:
+        self._config = config
+        self._save_fn = save_fn
+        self._lock = threading.RLock()
+        self._stop_event = threading.Event()
+        self._inject_fn: Optional[Callable[[bytes, Any], None]] = None
+
+        self.enabled: bool = False
+        self.target_ip: str = "5.101.218.35"
+        self.target_specs: List[str] = ["5.101.218.35"]
+        self._exact_ips: Set[str] = {"5.101.218.35"}
+        self._target_nets: List[ipaddress.IPv4Network] = []
+        self.target_ports: Set[int] = set()
+        self.local_host: str = "127.0.0.1"
+        self.local_port: int = 27999
+        self.echo_enabled: bool = True
+        self.responder_mode: str = "probe"  # "probe" (0x01->0x02) or "echo"
+
+        # NAT table: (client_ip, client_src_port, orig_dst_ip, orig_dst_port) -> (proxy_sock, interface, sent_ts)
+        self._nat_by_client: Dict[
+            Tuple[str, int, str, int], Tuple[socket.socket, Any, float]
+        ] = {}
+        self._proxy_port_to_target: Dict[int, str] = {}
+        self._redirected_out: int = 0
+        self._injected_in: int = 0
+        self._probe_replies: int = 0
+        self._last_log_ts: float = 0.0
+        self._last_rtt_ms: Optional[float] = None
+
+        self._echo_sock: Optional[socket.socket] = None
+        self._echo_thread: Optional[threading.Thread] = None
+        self._load_from_config()
+        if self.enabled and self.echo_enabled:
+            self._ensure_echo_server()
+
+    def set_inject_fn(self, fn: Callable[[bytes, Any], None]) -> None:
+        self._inject_fn = fn
+
+    @staticmethod
+    def _parse_target_specs(
+        raw_val: Any,
+    ) -> Tuple[List[str], Set[str], List[ipaddress.IPv4Network]]:
+        tokens: List[str] = []
+        if isinstance(raw_val, str):
+            tokens = [t.strip() for t in re.split(r"[\s,;]+", raw_val) if t.strip()]
+        elif isinstance(raw_val, (list, tuple, set)):
+            for item in raw_val:
+                if item is None:
+                    continue
+                for t in re.split(r"[\s,;]+", str(item)):
+                    t = t.strip()
+                    if t:
+                        tokens.append(t)
+
+        specs: List[str] = []
+        exact_ips: Set[str] = set()
+        nets: List[ipaddress.IPv4Network] = []
+        seen: Set[str] = set()
+        for tok in tokens:
+            if "/" in tok:
+                try:
+                    net = ipaddress.IPv4Network(tok, strict=False)
+                except ValueError:
+                    continue
+                norm = str(net)
+                if norm in seen:
+                    continue
+                seen.add(norm)
+                specs.append(norm)
+                if net.prefixlen == 32:
+                    exact_ips.add(str(net.network_address))
+                else:
+                    nets.append(net)
+            else:
+                try:
+                    ip_obj = ipaddress.IPv4Address(tok)
+                except ValueError:
+                    continue
+                norm = str(ip_obj)
+                if norm in seen:
+                    continue
+                seen.add(norm)
+                specs.append(norm)
+                exact_ips.add(norm)
+        return specs, exact_ips, nets
+
+    def _matches_target_ip(self, remote_ip: str) -> bool:
+        if remote_ip in self._exact_ips:
+            return True
+        if self._target_nets:
+            try:
+                ip_obj = ipaddress.IPv4Address(remote_ip)
+            except ValueError:
+                return False
+            for net in self._target_nets:
+                if ip_obj in net:
+                    return True
+        return False
+
+    def _load_from_config(self) -> None:
+        with self._lock:
+            rcfg = self._config.get("local_udp_redirect", {})
+            self.enabled = bool(rcfg.get("enabled", False))
+            raw_targets = rcfg.get("target_ips")
+            if not raw_targets:
+                raw_targets = rcfg.get("target_ip", "5.101.218.35")
+            specs, exact_ips, nets = self._parse_target_specs(raw_targets)
+            self.target_specs = specs
+            self._exact_ips = exact_ips
+            self._target_nets = nets
+            self.target_ip = specs[0] if specs else ""
+            raw_ports = rcfg.get("target_ports", [])
+            self.target_ports = {
+                int(p) for p in raw_ports if str(p).isdigit() and 1 <= int(p) <= 65535
+            }
+            self.local_host = str(rcfg.get("local_host", "127.0.0.1")).strip() or "127.0.0.1"
+            self.local_port = max(1024, min(65535, int(rcfg.get("local_port", 27999))))
+            self.echo_enabled = bool(rcfg.get("echo_enabled", True))
+            mode = str(rcfg.get("responder_mode", "probe")).strip().lower()
+            self.responder_mode = mode if mode in ("probe", "echo") else "probe"
+
+    def _stop_echo_server(self) -> None:
+        sock = self._echo_sock
+        self._echo_sock = None
+        if sock is not None:
+            try:
+                sock.close()
+            except Exception:
+                pass
+
+    def _ensure_echo_server(self) -> None:
+        if self._echo_sock is not None:
+            return
+        try:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind((self.local_host, self.local_port))
+            sock.settimeout(0.5)
+            self._echo_sock = sock
+            self._echo_thread = threading.Thread(
+                target=self._echo_loop,
+                args=(sock,),
+                name="local-udp-echo",
+                daemon=True,
+            )
+            self._echo_thread.start()
+            log.info(
+                "Local UDP responder started on %s:%d (targets=%s, mode=%s)",
+                self.local_host,
+                self.local_port,
+                ", ".join(self.target_specs) if self.target_specs else "none",
+                self.responder_mode,
+            )
+        except OSError as exc:
+            log.warning(
+                "Could not bind local UDP responder on %s:%d (%s); external listener assumed.",
+                self.local_host,
+                self.local_port,
+                exc,
+            )
+
+    def _build_reply_payload(self, data: bytes) -> Tuple[bytes, str]:
+        """Build response payload for 32-byte probe packets (0x01 -> 0x02) or fallback echo."""
+        if (
+            self.responder_mode == "probe"
+            and len(data) == 32
+            and data[0] == 0xF0
+            and data[1] == 0x01
+            and data[2] == 0x01
+            and data[3] == 0x20
+        ):
+            reply = bytearray(data)
+            reply[1] = 0x02
+            return bytes(reply), "probe"
+        if self.responder_mode == "probe":
+            return data, "echo-fallback"
+        return data, "echo"
+
+    def _echo_loop(self, sock: socket.socket) -> None:
+        while not self._stop_event.is_set() and self._echo_sock is sock:
+            try:
+                data, addr = sock.recvfrom(65535)
+                if not data:
+                    continue
+                reply, kind = self._build_reply_payload(data)
+                sock.sendto(reply, addr)
+                now = time.monotonic()
+                should_log = False
+                with self._lock:
+                    if kind == "probe":
+                        self._probe_replies += 1
+                        count = self._probe_replies
+                    else:
+                        count = self._injected_in + 1
+                    if count == 1 or count % 10 == 0 or (now - self._last_log_ts) >= 2.0:
+                        self._last_log_ts = now
+                        should_log = True
+                    target_ip = self._proxy_port_to_target.get(addr[1], self.target_ip)
+                if should_log:
+                    if kind == "probe":
+                        sess_hex = data[8:16].hex()
+                        seq = int.from_bytes(data[16:24], "big")
+                        ts_us = int.from_bytes(data[24:32], "big")
+                        log.debug(
+                            "[LOCAL-RESPONDER] probe 0x01->0x02 target=%s seq=%d sess=%s ts=%dus (total=%d)",
+                            target_ip,
+                            seq,
+                            sess_hex,
+                            ts_us,
+                            count,
+                        )
+                    else:
+                        log.debug(
+                            "[LOCAL-RESPONDER] %s target=%s len=%d (total=%d)",
+                            kind,
+                            target_ip,
+                            len(reply),
+                            count,
+                        )
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+
+    def should_redirect(self, packet: Any, proto: str, remote_ip: str, port: int) -> bool:
+        if not self.enabled or proto != "UDP" or not packet.is_outbound:
+            return False
+        if not self._matches_target_ip(remote_ip):
+            return False
+        if self.target_ports and port not in self.target_ports:
+            return False
+        return True
+
+    def handle_outbound(self, packet: Any) -> None:
+        """Forward outbound UDP payload to 127.0.0.1:<local_port> and inject reply inbound."""
+        client_ip = str(packet.src_addr)
+        client_port = int(packet.src_port or 0)
+        orig_dst_ip = str(packet.dst_addr)
+        orig_dst_port = int(packet.dst_port or 0)
+        iface = packet.interface
+        payload = bytes(packet.udp.payload) if packet.udp and packet.udp.payload else b""
+        if not client_port or not orig_dst_port or not orig_dst_ip:
+            return
+
+        now = time.monotonic()
+        key = (client_ip, client_port, orig_dst_ip, orig_dst_port)
+        with self._lock:
+            if self.echo_enabled and self._echo_sock is None:
+                self._ensure_echo_server()
+            entry = self._nat_by_client.get(key)
+            if entry is None:
+                psock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                psock.bind((self.local_host, 0))
+                psock.settimeout(0.5)
+                proxy_port = int(psock.getsockname()[1])
+                self._nat_by_client[key] = (psock, iface, now)
+                self._proxy_port_to_target[proxy_port] = orig_dst_ip
+                threading.Thread(
+                    target=self._reply_reader_loop,
+                    args=(key, psock, proxy_port),
+                    name=f"udp-nat-{client_port}",
+                    daemon=True,
+                ).start()
+            else:
+                psock = entry[0]
+                self._nat_by_client[key] = (psock, iface, now)
+            self._redirected_out += 1
+            dest = (self.local_host, self.local_port)
+
+        try:
+            psock.sendto(payload, dest)
+        except OSError:
+            pass
+
+    def _reply_reader_loop(
+        self,
+        key: Tuple[str, int, str, int],
+        psock: socket.socket,
+        proxy_port: int,
+    ) -> None:
+        client_ip, client_port, orig_dst_ip, orig_dst_port = key
+        idle_ticks = 0
+        try:
+            while not self._stop_event.is_set():
+                try:
+                    reply_data, _ = psock.recvfrom(65535)
+                except socket.timeout:
+                    idle_ticks += 1
+                    if idle_ticks >= 60:  # 30s idle NAT cleanup
+                        break
+                    continue
+                except OSError:
+                    break
+
+                idle_ticks = 0
+                with self._lock:
+                    entry = self._nat_by_client.get(key)
+                    if entry is None:
+                        break
+                    _, iface, sent_ts = entry
+                    rtt_ms = round((time.monotonic() - sent_ts) * 1000.0, 2)
+                    self._last_rtt_ms = rtt_ms
+                    self._injected_in += 1
+
+                if self._inject_fn is not None:
+                    raw_pkt = _build_ipv4_udp_raw(
+                        src_ip=orig_dst_ip,
+                        src_port=orig_dst_port,
+                        dst_ip=client_ip,
+                        dst_port=client_port,
+                        payload=reply_data,
+                    )
+                    self._inject_fn(raw_pkt, iface)
+        finally:
+            with self._lock:
+                cur = self._nat_by_client.get(key)
+                if cur is not None and cur[0] is psock:
+                    self._nat_by_client.pop(key, None)
+                self._proxy_port_to_target.pop(proxy_port, None)
+            try:
+                psock.close()
+            except Exception:
+                pass
+
+    def update(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        with self._lock:
+            rcfg = self._config.setdefault(
+                "local_udp_redirect",
+                {
+                    "enabled": False,
+                    "target_ip": "5.101.218.31",
+                    "target_ips": ["5.101.218.31", "5.101.218.35"],
+                    "target_ports": [],
+                    "local_host": "127.0.0.1",
+                    "local_port": 27999,
+                    "echo_enabled": True,
+                    "responder_mode": "probe",
+                },
+            )
+            port_changed = False
+            if "enabled" in payload:
+                rcfg["enabled"] = bool(payload["enabled"])
+            if "target_ips" in payload:
+                specs, _, _ = self._parse_target_specs(payload["target_ips"])
+                rcfg["target_ips"] = specs
+                rcfg["target_ip"] = specs[0] if specs else ""
+            elif "target_ip" in payload:
+                specs, _, _ = self._parse_target_specs(payload["target_ip"])
+                rcfg["target_ips"] = specs
+                rcfg["target_ip"] = specs[0] if specs else ""
+            if "local_port" in payload:
+                new_p = max(1024, min(65535, int(payload["local_port"])))
+                if new_p != self.local_port:
+                    port_changed = True
+                rcfg["local_port"] = new_p
+            if "echo_enabled" in payload:
+                rcfg["echo_enabled"] = bool(payload["echo_enabled"])
+            if "responder_mode" in payload:
+                m = str(payload["responder_mode"] or "probe").strip().lower()
+                if m in ("probe", "echo"):
+                    rcfg["responder_mode"] = m
+            self._load_from_config()
+            if port_changed or not self.enabled or not self.echo_enabled:
+                self._stop_echo_server()
+            if self.enabled and self.echo_enabled:
+                self._ensure_echo_server()
+            if payload.get("save"):
+                self._save_fn()
+            return self.snapshot()
+
+    def snapshot(self) -> Dict[str, Any]:
+        with self._lock:
+            return {
+                "enabled": self.enabled,
+                "target_ip": self.target_ip,
+                "target_ips": list(self.target_specs),
+                "target_ports": sorted(self.target_ports),
+                "local_host": self.local_host,
+                "local_port": self.local_port,
+                "echo_enabled": self.echo_enabled,
+                "responder_mode": self.responder_mode,
+                "redirected_out": self._redirected_out,
+                "injected_in": self._injected_in,
+                "probe_replies": self._probe_replies,
+                "last_rtt_ms": self._last_rtt_ms,
+                "active_mappings": len(self._nat_by_client),
+            }
+
+    def stop(self) -> None:
+        self._stop_event.set()
+        self._stop_echo_server()
+        with self._lock:
+            socks = [v[0] for v in self._nat_by_client.values()]
+            self._nat_by_client.clear()
+        for s in socks:
+            try:
+                s.close()
+            except Exception:
+                pass
+
+
 class WinDivertInterceptor:
     """Transparent Windows network-layer interceptor with GeoIP logging and delay."""
 
@@ -1999,12 +2443,16 @@ class WinDivertInterceptor:
         resolver: GeoIPResolver,
         visual_ping: VisualPingDisplay,
         process_filter: ProcessFilter,
+        local_redirector: Optional[LocalUdpRedirector] = None,
     ) -> None:
         self.config = config
         self.engine = engine
         self.resolver = resolver
         self.visual_ping = visual_ping
         self.process_filter = process_filter
+        self.local_redirector = local_redirector
+        if self.local_redirector is not None:
+            self.local_redirector.set_inject_fn(self.inject_raw_inbound)
 
         icfg = config.get("interceptor", {})
         self.filter_str = str(
@@ -2061,6 +2509,22 @@ class WinDivertInterceptor:
                     self._handle.send(packet, recalculate_checksum=False)
                 except Exception:
                     pass
+
+    def inject_raw_inbound(self, raw_bytes: bytes, interface: Any) -> None:
+        """Inject a constructed IPv4+UDP reply packet inbound with checksum recalculation."""
+        if pydivert is None:
+            return
+        with self._send_lock:
+            if self._handle is not None:
+                try:
+                    pkt = pydivert.Packet(
+                        raw_bytes,
+                        interface,
+                        pydivert.Direction.INBOUND,
+                    )
+                    self._handle.send(pkt, recalculate_checksum=True)
+                except Exception as exc:
+                    log.debug("Inbound injection failed: %s", exc)
 
     def _record_rtt_sample(
         self,
@@ -2326,6 +2790,14 @@ class WinDivertInterceptor:
                 continue
 
             proto, port = _packet_proto_and_port(packet)
+
+            # Optional local UDP DNAT redirect (e.g. 5.101.218.35 -> 127.0.0.1:<local_port>)
+            if (
+                self.local_redirector is not None
+                and self.local_redirector.should_redirect(packet, proto, remote_ip, port)
+            ):
+                self.local_redirector.handle_outbound(packet)
+                continue
 
             # Arm RTT wave timer BEFORE process_filter so the very first UDP 27015 packet
             # of a brand-new socket (before ProcessSocketMapper's 250ms cache refresh)
@@ -3917,6 +4389,7 @@ def make_control_handler(
     vvo_probe: VladivostokProbe,
     auto_safe: AutoSafeWatcher,
     hotkeys: GlobalHotkeyManager,
+    local_redirector: LocalUdpRedirector,
     expected_token: str,
 ) -> type[BaseHTTPRequestHandler]:
     class ControlHandler(BaseHTTPRequestHandler):
@@ -3956,6 +4429,7 @@ def make_control_handler(
             merged["vvo_probe"] = vvo_probe.snapshot()
             merged["auto_safe"] = auto_safe.snapshot()
             merged["hotkeys"] = hotkeys.snapshot()
+            merged["local_udp_redirect"] = local_redirector.snapshot()
             merged["autostart_enabled"] = get_autostart_enabled()
             return merged
 
@@ -4156,6 +4630,12 @@ def make_control_handler(
                     )
                 elif path == "/hotkeys":
                     hotkeys.update(payload)
+                    self._send_json(
+                        200,
+                        {"ok": True, "status": self._full_status(engine.status_snapshot())},
+                    )
+                elif path == "/local-redirect":
+                    local_redirector.update(payload)
                     self._send_json(
                         200,
                         {"ok": True, "status": self._full_status(engine.status_snapshot())},
@@ -4376,7 +4856,11 @@ def make_control_handler(
     return ControlHandler
 
 
-def run_server(config_path: str, open_ui: bool = False, safe_mode: bool = False) -> None:
+def run_server(
+    config_path: str,
+    open_ui: bool = False,
+    safe_mode: bool = False,
+) -> None:
     with open(config_path, "r", encoding="utf-8") as fh:
         config = json.load(fh)
     if safe_mode:
@@ -4396,8 +4880,9 @@ def run_server(config_path: str, open_ui: bool = False, safe_mode: bool = False)
     updater = UpdateChecker(config.get("updater", {}))
     resolver = GeoIPResolver(config.get("geoip", {}))
     vvo_probe = VladivostokProbe(config.get("vvo_probe", {}), resolver)
+    local_redirector = LocalUdpRedirector(engine.config, engine.save_to_disk)
     interceptor = WinDivertInterceptor(
-        config, engine, resolver, visual_ping, process_filter
+        config, engine, resolver, visual_ping, process_filter, local_redirector
     )
     auto_safe = AutoSafeWatcher(
         engine.config, engine, interceptor.socket_mapper, engine.save_to_disk
@@ -4413,6 +4898,7 @@ def run_server(config_path: str, open_ui: bool = False, safe_mode: bool = False)
         vvo_probe,
         auto_safe,
         hotkeys,
+        local_redirector,
         auth_token,
     )
     try:
@@ -4497,6 +4983,7 @@ def run_server(config_path: str, open_ui: bool = False, safe_mode: bool = False)
         pass
     finally:
         hotkeys.stop()
+        local_redirector.stop()
         auto_safe.stop()
         vvo_probe.stop()
         interceptor.stop()
@@ -4546,7 +5033,11 @@ def main() -> None:
 
     open_ui = bool(args.open_ui) or bool(getattr(sys, "frozen", False))
     try:
-        run_server(cfg_path, open_ui=open_ui, safe_mode=bool(args.safe))
+        run_server(
+            cfg_path,
+            open_ui=open_ui,
+            safe_mode=bool(args.safe),
+        )
     except (PermissionError, RuntimeError) as exc:
         log.error("%s", exc)
         if getattr(sys, "frozen", False):

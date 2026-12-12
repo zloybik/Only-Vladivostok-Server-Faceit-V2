@@ -112,6 +112,21 @@
     "panic": "",
     "resume": ""
   },
+  "local_udp_redirect": {
+    "enabled": false,
+    "target_ip": "5.101.218.31",
+    "target_ips": [
+      "5.101.218.31",
+      "5.101.218.35"
+    ],
+    "target_ports": [
+      27015
+    ],
+    "local_host": "127.0.0.1",
+    "local_port": 27015,
+    "echo_enabled": true,
+    "responder_mode": "probe"
+  },
   "vvo_probe": {
     "enabled": true,
     "target_ip": "5.101.218.35",

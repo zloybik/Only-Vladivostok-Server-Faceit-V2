@@ -1709,6 +1709,34 @@
         </div>
       </div>
 
+      <div class="section-title">Local UDP Redirect (DNAT &lt;1ms Test)</div>
+      <div class="card">
+        <div class="row">
+          <div class="row-info">
+            <div class="row-title">
+              <span>Local UDP Echo Redirect</span>
+              <span id="localRedirBadge" class="ping-badge neutral">OFF</span>
+            </div>
+            <div class="row-sub" id="localRedirStats">Out: 0 | In: 0 | RTT: --</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="localRedirSwitch" onchange="saveLocalRedirect()" />
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="row" style="flex-direction:column;align-items:stretch;gap:6px;">
+          <textarea id="localRedirTargets" class="text-input" rows="2" style="width:100%;resize:vertical;font-family:var(--mono);font-size:11px;line-height:1.35;" placeholder="5.101.218.31, 5.101.218.35 or 5.101.218.0/24"></textarea>
+          <div style="display:flex;gap:6px;align-items:center;">
+            <input id="localRedirPort" type="number" min="1024" max="65535" class="num-input" style="width:74px;" value="27999" title="Local UDP Port" />
+            <select id="localRedirMode" class="text-input" style="flex:1;padding:4px 6px;" onchange="saveLocalRedirect()">
+              <option value="probe">Probe (0x01->0x02)</option>
+              <option value="echo">Raw Echo</option>
+            </select>
+            <button type="button" class="btn btn-sm" onclick="saveLocalRedirect()">Save</button>
+          </div>
+        </div>
+      </div>
+
       <div class="section-title">Custom Profiles (VDK / NSK only)</div>
       <div class="card">
         <div id="customProfilesList" class="chip-list"></div>
@@ -2680,6 +2708,29 @@
       if (drB) {
         drB.className = "ping-badge " + (st.dry_run ? "penalized" : "neutral");
         drB.textContent = st.dry_run ? "SHADOW ON" : "OFF";
+      }
+      const lr = st.local_udp_redirect || {};
+      const lrSw = document.getElementById("localRedirSwitch");
+      if (lrSw) lrSw.checked = !!lr.enabled;
+      const lrTargets = document.getElementById("localRedirTargets");
+      const targetList = Array.isArray(lr.target_ips) && lr.target_ips.length
+        ? lr.target_ips
+        : (lr.target_ip ? [lr.target_ip] : ["5.101.218.31", "5.101.218.35"]);
+      if (lrTargets && document.activeElement !== lrTargets) {
+        lrTargets.value = targetList.join(", ");
+      }
+      const lrPort = document.getElementById("localRedirPort");
+      if (lrPort && document.activeElement !== lrPort) lrPort.value = lr.local_port || 27999;
+      const lrMode = document.getElementById("localRedirMode");
+      if (lrMode && document.activeElement !== lrMode) lrMode.value = lr.responder_mode || "probe";
+      const lrBadge = document.getElementById("localRedirBadge");
+      if (lrBadge) {
+        lrBadge.className = "ping-badge " + (lr.enabled ? "exempt" : "neutral");
+        lrBadge.textContent = lr.enabled ? `${targetList.length} target${targetList.length === 1 ? "" : "s"} -> :${lr.local_port || 27999} (${(lr.responder_mode || "probe").toUpperCase()})` : "OFF";
+      }
+      const lrSt = document.getElementById("localRedirStats");
+      if (lrSt) {
+        lrSt.textContent = `Out: ${lr.redirected_out || 0} | In: ${lr.injected_in || 0} | Probes: ${lr.probe_replies || 0} | RTT: ${lr.last_rtt_ms != null ? lr.last_rtt_ms + "ms" : "--"}`;
       }
       const pTimer = document.getElementById("panicTimerNote");
       if (pTimer) {
@@ -6556,6 +6607,17 @@
       const res = await api("POST", "/toggle", { dry_run: enabled, save: true });
       render(res.status);
       showToast(enabled ? "Dry-Run (Shadow Mode): ON" : "Dry-Run: OFF");
+    }
+
+    async function saveLocalRedirect() {
+      const enabled = !!document.getElementById("localRedirSwitch")?.checked;
+      const rawTargets = (document.getElementById("localRedirTargets")?.value || "").trim();
+      const target_ips = rawTargets.split(/[\s,;]+/).map(s => s.trim()).filter(Boolean);
+      const local_port = Math.max(1024, Math.min(65535, parseInt(document.getElementById("localRedirPort")?.value || "27999", 10)));
+      const responder_mode = (document.getElementById("localRedirMode")?.value || "probe").trim();
+      const res = await api("POST", "/local-redirect", { enabled, target_ips, local_port, responder_mode, echo_enabled: true, save: true });
+      render(res.status);
+      showToast(enabled ? `Local UDP Redirect ON (${responder_mode}): ${target_ips.length} target(s) -> 127.0.0.1:${local_port}` : "Local UDP Redirect: OFF");
     }
 
     async function saveCustomProfile() {

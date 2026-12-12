@@ -18,6 +18,8 @@ geoip_cache.json
 *.har
 www.faceit.com
 
-# Personal local profiles
+# Personal local profiles & standalone helpers
 config_moscow.json
 start_moscow.bat
+faceit-chat-worker-blocker/
+Season 10 Launch Patch Notes.html
