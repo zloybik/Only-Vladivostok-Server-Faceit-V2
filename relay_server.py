@@ -2098,6 +2098,7 @@ class WinDivertInterceptor:
                 if measured is None:
                     measured = self._measured_rtt_ms.get(ip_str)
 
+            prev_hits = int((self._peer_telemetry.get(ip_str) or {}).get("hits", 0))
             self._peer_telemetry[ip_str] = {
                 "ip": ip_str,
                 "location": geo.display() if geo is not None else "Unknown / Unknown",
@@ -2107,6 +2108,7 @@ class WinDivertInterceptor:
                 "action": action,
                 "proto": proto,
                 "port": port,
+                "hits": prev_hits + 1,
                 "real_delay_ms": real_delay_ms,
                 "measured_rtt_ms": round(measured, 1) if measured is not None else None,
                 "last_seen": now,
@@ -2196,6 +2198,7 @@ class WinDivertInterceptor:
                     "action": item.get("action", "PASS 0 ms"),
                     "proto": item.get("proto", "UDP"),
                     "port": item.get("port", 0),
+                    "hits": int(item.get("hits", 1)),
                     "last_seen_ago_sec": round(max(0.0, now - item["last_seen"]), 1),
                     "real_delay_ms": item["real_delay_ms"],
                     "measured_rtt_ms": m_rtt,
@@ -2672,6 +2675,7 @@ class VladivostokProbe:
                 "main": self._empty_trace(self.target_ip),
                 "alt": self._empty_trace(self.compare_ip),
                 "nsk": self._empty_trace(self.nsk_ip),
+                "custom": self._empty_trace(""),
             },
         }
         self._thread: Optional[threading.Thread] = None
@@ -2685,10 +2689,17 @@ class VladivostokProbe:
         if self.enabled:
             self._wake_event.set()
 
-    def trigger_trace(self, which: str = "both") -> None:
+    def trigger_trace(self, which: str = "both", custom_ip: str = "") -> None:
         mode = str(which or "both").strip().lower()
         targets: List[Tuple[str, str]] = []
-        if mode == "both":
+        if mode == "custom" and custom_ip:
+            raw_t = str(custom_ip).strip()
+            try:
+                resolved = socket.gethostbyname(raw_t)
+                targets.append(("custom", resolved))
+            except Exception:
+                targets.append(("custom", raw_t))
+        elif mode == "both":
             if self.target_ip:
                 targets.append(("main", self.target_ip))
             if self.compare_ip:
@@ -3666,7 +3677,8 @@ def make_control_handler(
                     )
                 elif path == "/trace-vvo":
                     which = str(payload.get("target", "both")).strip().lower()
-                    vvo_probe.trigger_trace(which=which)
+                    custom_ip = str(payload.get("custom_ip", "")).strip()
+                    vvo_probe.trigger_trace(which=which, custom_ip=custom_ip)
                     self._send_json(
                         200,
                         {"ok": True, "status": self._full_status(engine.status_snapshot())},

@@ -1762,7 +1762,23 @@
         <button type="button" id="fmBtnMain" class="map-ctrl-btn" onclick="switchFullMapView('main')">Main (.35)</button>
         <button type="button" id="fmBtnAlt" class="map-ctrl-btn" onclick="switchFullMapView('alt')">Alt (.160)</button>
         <button type="button" id="fmBtnNsk" class="map-ctrl-btn" onclick="switchFullMapView('nsk')">NSK (.199)</button>
+        <button type="button" id="fmBtnCustom" class="map-ctrl-btn" title="Trace any custom IP or domain on the map" onclick="promptCustomIpTrace()">Custom IP</button>
         <button type="button" id="fmBtnBaseline" class="map-ctrl-btn" title="Save current route to compare Before vs After ExitLag/VPN" onclick="toggleRouteBaseline()">Save Baseline</button>
+        <span id="fmLiveFilters" style="display:none; align-items:center; gap:4px;">
+          <button type="button" id="fmFltBan" class="map-ctrl-btn active" onclick="toggleLiveFilter('ban')">BAN</button>
+          <button type="button" id="fmFltAllow" class="map-ctrl-btn active" onclick="toggleLiveFilter('allow')">ALLOW</button>
+          <button type="button" id="fmFltPass" class="map-ctrl-btn active" onclick="toggleLiveFilter('pass')">PASS</button>
+          <button type="button" class="map-ctrl-btn" onclick="replayLiveWave()">▶ Replay</button>
+        </span>
+        <select id="fmMapStyle" class="map-ctrl-btn" style="padding:3px 6px;" title="Map tile style" onchange="setMapStyle(this.value)">
+          <option value="dark">Dark</option>
+          <option value="sat">Satellite</option>
+          <option value="topo">Topo</option>
+          <option value="grid">Offline Grid</option>
+        </select>
+        <button type="button" id="fmBtnCables" class="map-ctrl-btn active" title="Toggle RJCN / HSCS subsea cables" onclick="toggleSubseaCables()">Cables</button>
+        <input id="fmSearchInput" class="map-ctrl-btn" style="width:92px; text-align:left; cursor:text;" placeholder="Find node..." onkeydown="if(event.key==='Enter') searchMapNode(this.value)" />
+        <button type="button" id="fmBtnWatermark" class="map-ctrl-btn" title="Set custom @watermark on exported PNGs" onclick="promptWatermark()">@Tag</button>
         <button type="button" id="fmBtnPrivacy" class="map-ctrl-btn" title="Streamer / Privacy Mode: hide your city & first-hop IP" onclick="togglePrivacyMode()">🔒 Privacy</button>
         <button type="button" class="map-ctrl-btn" onclick="zoomFullMap(1.5)">+</button>
         <button type="button" class="map-ctrl-btn" onclick="zoomFullMap(1 / 1.5)">−</button>
@@ -2142,8 +2158,9 @@
       const mainTr = traces.main || {};
       const altTr = traces.alt || {};
       const nskTr = traces.nsk || {};
-      const curView = ["main", "alt", "nsk"].includes(window._traceView) ? window._traceView : "main";
-      const activeTr = curView === "alt" ? altTr : (curView === "nsk" ? nskTr : mainTr);
+      const curView = ["main", "alt", "nsk", "custom"].includes(window._traceView) ? window._traceView : "main";
+      const customTr = traces.custom || {};
+      const activeTr = curView === "alt" ? altTr : (curView === "nsk" ? nskTr : (curView === "custom" ? customTr : mainTr));
       const hops = activeTr.hops || [];
       const det = activeTr.details || {};
       const hasAnyTrace = Boolean(
@@ -2553,12 +2570,182 @@
     ];
 
     const TILE_CACHE = new Map();
+    window._mapStyle = localStorage.getItem("pf_map_style") || "dark";
+    window._showCables = localStorage.getItem("pf_show_cables") !== "0";
+    window._liveFilters = { ban: true, allow: true, pass: true };
+    window._mapRuler = [];
+    window._liveReplayLimit = null;
+    window._watermarkTag = localStorage.getItem("pf_watermark") || "";
+
+    const SUBSEA_CABLES = [
+      {
+        name: "RJCN (Naoetsu-Nakhodka)",
+        coords: [[138.24, 37.18], [136.5, 39.2], [134.8, 41.1], [132.89, 42.82]]
+      },
+      {
+        name: "HSCS (Ishikari-Vladivostok)",
+        coords: [[141.32, 43.24], [138.2, 43.4], [135.1, 43.25], [131.89, 43.12]]
+      }
+    ];
+
+    function setMapStyle(style) {
+      window._mapStyle = ["dark", "sat", "topo", "grid"].includes(style) ? style : "dark";
+      localStorage.setItem("pf_map_style", window._mapStyle);
+      scheduleMapRedraw();
+    }
+
+    function toggleSubseaCables() {
+      window._showCables = !window._showCables;
+      localStorage.setItem("pf_show_cables", window._showCables ? "1" : "0");
+      const btn = document.getElementById("fmBtnCables");
+      if (btn) btn.classList.toggle("active", window._showCables);
+      scheduleMapRedraw();
+    }
+
+    function toggleLiveFilter(kind) {
+      window._liveFilters[kind] = !window._liveFilters[kind];
+      const mapIds = { ban: "fmFltBan", allow: "fmFltAllow", pass: "fmFltPass" };
+      const btn = document.getElementById(mapIds[kind]);
+      if (btn) btn.classList.toggle("active", window._liveFilters[kind]);
+      window._lastLiveMapSig = "";
+      renderFullMapHud();
+      scheduleMapRedraw();
+    }
+
+    function promptWatermark() {
+      const val = window.prompt("Custom @watermark for PNG exports (leave empty to clear):", window._watermarkTag || "");
+      if (val === null) return;
+      window._watermarkTag = val.trim().slice(0, 32);
+      localStorage.setItem("pf_watermark", window._watermarkTag);
+      showToast(window._watermarkTag ? `Watermark: ${window._watermarkTag}` : "Watermark cleared");
+    }
+
+    function searchMapNode(query) {
+      const q = String(query || "").trim().toLowerCase();
+      if (!q) return;
+      const list = window._fullMapMode === "live"
+        ? getLiveFaceitPeers()
+        : (window._routeMapData.points || []);
+      const idx = list.findIndex(p =>
+        String(p.ip || "").toLowerCase().includes(q) ||
+        String(p.location || p.fullLoc || p.label || "").toLowerCase().includes(q)
+      );
+      if (idx >= 0) {
+        focusFullMapHop(idx);
+        showToast(`Focused: ${list[idx].location || list[idx].label || list[idx].ip}`);
+      } else {
+        showToast(`Not found: ${q}`);
+      }
+    }
+
+    function replayLiveWave() {
+      const peers = getLiveFaceitPeers();
+      if (!peers.length) return;
+      clearInterval(window._replayTimer);
+      let step = 1;
+      window._liveReplayLimit = 1;
+      scheduleMapRedraw();
+      window._replayTimer = setInterval(() => {
+        step++;
+        if (step > peers.length) {
+          clearInterval(window._replayTimer);
+          window._liveReplayLimit = null;
+          scheduleMapRedraw();
+          return;
+        }
+        window._liveReplayLimit = step;
+        scheduleMapRedraw();
+      }, 140);
+    }
+
+    async function promptCustomIpTrace() {
+      const raw = window.prompt("Enter any IPv4 or domain to trace on the HD Map (e.g. 1.1.1.1):");
+      if (!raw || !raw.trim()) return;
+      window._traceView = "custom";
+      window._fullMapMode = "trace";
+      try {
+        const res = await api("POST", "/trace-vvo", { target: "custom", custom_ip: raw.trim() });
+        render(res.status);
+        renderFullMapHud();
+        scheduleMapRedraw();
+        showToast(`Tracing custom target: ${raw.trim()}...`);
+      } catch (e) {
+        showToast("Custom trace error: " + e.message);
+      }
+    }
+
+    function drawSubseaAndScale(ctx, W, H, toScreen, worldPx, topBar, viewH) {
+      if (window._showCables) {
+        ctx.save();
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = "rgba(34, 211, 238, 0.72)";
+        ctx.lineWidth = 1.8;
+        for (const cab of SUBSEA_CABLES) {
+          const pts = cab.coords.map(([lo, la]) => toScreen(lo, la));
+          ctx.beginPath();
+          pts.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
+          ctx.stroke();
+          const mid = pts[1];
+          if (mid[0] > 0 && mid[0] < W && mid[1] > topBar && mid[1] < topBar + viewH) {
+            ctx.fillStyle = "rgba(34, 211, 238, 0.85)";
+            ctx.font = "bold 9px monospace";
+            ctx.fillText(cab.name, mid[0] + 5, mid[1] - 4);
+          }
+        }
+        ctx.restore();
+      }
+      // Shift+Click Ruler overlay (#16)
+      if (window._mapRuler.length === 2) {
+        const [a, b] = window._mapRuler;
+        const gc = greatCircleCoords(a.lat, a.lon, b.lat, b.lon, 28).map(([lo, la]) => toScreen(lo, la));
+        const km = Math.round(haversineKm(a.lat, a.lon, b.lat, b.lon));
+        const minFiberMs = Math.max(1, Math.round(km / 100));
+        ctx.save();
+        ctx.setLineDash([5, 4]);
+        ctx.strokeStyle = "#22d3ee";
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        gc.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
+        ctx.stroke();
+        const mid = gc[Math.floor(gc.length / 2)];
+        const lbl = `📏 ${km.toLocaleString()} km • ~${minFiberMs}ms fiber min`;
+        ctx.font = "bold 11px monospace";
+        const tw = ctx.measureText(lbl).width;
+        ctx.fillStyle = "rgba(10,14,22,0.92)";
+        ctx.strokeStyle = "#22d3ee";
+        ctx.fillRect(mid[0] - tw / 2 - 6, mid[1] - 11, tw + 12, 18);
+        ctx.strokeRect(mid[0] - tw / 2 - 6, mid[1] - 11, tw + 12, 18);
+        ctx.fillStyle = "#67e8f9";
+        ctx.fillText(lbl, mid[0] - tw / 2, mid[1] + 2);
+        ctx.restore();
+      }
+      // Dynamic Distance Scale Bar (#21)
+      const kmPerPx = 40075 * Math.cos(40 * Math.PI / 180) / worldPx;
+      const niceKm = [100, 200, 500, 1000, 2000, 5000].find(k => (k / kmPerPx) >= 65) || 5000;
+      const barPx = Math.min(180, Math.max(40, niceKm / kmPerPx));
+      const sx = 16, sy = topBar + viewH - 22;
+      ctx.save();
+      ctx.fillStyle = "rgba(10,12,18,0.78)";
+      ctx.fillRect(sx - 6, sy - 14, barPx + 14, 22);
+      ctx.strokeStyle = "#9ca3af";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy - 3); ctx.lineTo(sx, sy + 2); ctx.lineTo(sx + barPx, sy + 2); ctx.lineTo(sx + barPx, sy - 3);
+      ctx.stroke();
+      ctx.fillStyle = "#d1d5db";
+      ctx.font = "bold 9.5px monospace";
+      ctx.fillText(`${niceKm.toLocaleString()} km`, sx + 4, sy - 3);
+      ctx.restore();
+    }
 
     function getMapTile(layer, z, x, y) {
+      const style = window._mapStyle || "dark";
+      if (style === "grid") return null;
+      if (layer === "ref" && style !== "dark") return null;
       const n = 1 << z;
       if (y < 0 || y >= n) return null;
       const wx = ((x % n) + n) % n;
-      const key = `${layer}/${z}/${y}/${wx}`;
+      const key = `${style}/${layer}/${z}/${y}/${wx}`;
       let entry = TILE_CACHE.get(key);
       if (entry) return entry.ready ? entry.img : null;
 
@@ -2575,8 +2762,14 @@
         scheduleMapRedraw();
       };
       img.onerror = () => { entry.failed = true; };
-      const svc = layer === "ref" ? "World_Dark_Gray_Reference" : "World_Dark_Gray_Base";
-      img.src = `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/${svc}/MapServer/tile/${z}/${y}/${wx}`;
+      if (style === "sat") {
+        img.src = `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${wx}`;
+      } else if (style === "topo") {
+        img.src = `https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/${z}/${y}/${wx}`;
+      } else {
+        const svc = layer === "ref" ? "World_Dark_Gray_Reference" : "World_Dark_Gray_Base";
+        img.src = `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/${svc}/MapServer/tile/${z}/${y}/${wx}`;
+      }
       return null;
     }
 
@@ -3015,6 +3208,10 @@
         drawRouteDynamicOverlay(ctx, allArcPaths, proj, phase, posterMode, false, null);
       }
 
+      if (hasCam || posterMode) {
+        drawSubseaAndScale(ctx, W, H, toScreen, worldPx, topBar, viewH);
+      }
+
       // Layer 6: Hop Nodes & Clean Anti-Overlap City Labels
       const placedLabels = [];
       proj.forEach((p, idx) => {
@@ -3350,10 +3547,17 @@
     }
 
     function getLiveFaceitPeers() {
-      const peers = (latestStatus?.telemetry_peers || []).filter(
-        p => typeof p.lat === "number" && typeof p.lon === "number"
-      );
-      return peers;
+      const flt = window._liveFilters || { ban: true, allow: true, pass: true };
+      const all = (latestStatus?.telemetry_peers || []).filter(p => {
+        if (typeof p.lat !== "number" || typeof p.lon !== "number") return false;
+        const isBad = p.verdict === "drop" || p.verdict === "delay";
+        const isAllow = String(p.action || "").startsWith("BYPASS");
+        if (isBad) return !!flt.ban;
+        if (isAllow) return !!flt.allow;
+        return !!flt.pass;
+      });
+      if (window._liveReplayLimit != null) return all.slice(0, window._liveReplayLimit);
+      return all;
     }
 
     function drawLiveFaceitMap(ctx, W, H, cam, posterMode) {
@@ -3475,10 +3679,23 @@
       ctx.fillText(oTxt, oxScreen + 13, oyScreen + 15);
       ctx.restore();
 
-      // Draw peer dots & labels
+      // Draw peer dots, heatmap glow (#13) & labels
       const placedLabels = [];
       proj.forEach((p, idx) => {
         const isFocused = cam && (cam.selectedIdx === idx || cam.hoverIdx === idx);
+        const hits = Number((peers[idx] && peers[idx].hits) || 1);
+        if (p.isBad && hits >= 2) {
+          const hR = Math.min(34, 12 + Math.sqrt(hits) * 4.5);
+          const grad = ctx.createRadialGradient(p.x, p.y, 2, p.x, p.y, hR);
+          grad.addColorStop(0, "rgba(248, 113, 113, 0.42)");
+          grad.addColorStop(1, "rgba(248, 113, 113, 0)");
+          ctx.save();
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, hR, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
         ctx.save();
         ctx.fillStyle = isFocused ? "#ffffff" : p.col;
         ctx.strokeStyle = "#090b10";
@@ -3511,6 +3728,8 @@
           ctx.restore();
         }
       });
+
+      drawSubseaAndScale(ctx, W, H, toScreen, worldPx, topBar, viewH);
 
       if (cam) {
         cam._lastProjected = proj;
@@ -3563,7 +3782,8 @@
         ctx.fillText(`ALLOWED (0ms): ${allowedNames}`, 26, H - botBar + 28);
         ctx.fillStyle = "#9ca3af";
         ctx.font = "12px monospace";
-        ctx.fillText("github.com/zloybik/Only-Vladivostok-Server-Faceit-V2  •  WinDivert GeoIP Relay", 26, H - botBar + 52);
+        const wm = window._watermarkTag ? `  •  ${window._watermarkTag}` : "";
+        ctx.fillText(`github.com/zloybik/Only-Vladivostok-Server-Faceit-V2  •  WinDivert GeoIP Relay${wm}`, 26, H - botBar + 52);
       }
     }
 
@@ -3618,11 +3838,18 @@
       const btnM = document.getElementById("fmBtnMain");
       const btnA = document.getElementById("fmBtnAlt");
       const btnN = document.getElementById("fmBtnNsk");
+      const btnC = document.getElementById("fmBtnCustom");
       const btnB = document.getElementById("fmBtnBaseline");
       const sep = document.getElementById("fmTraceSep");
-      [btnM, btnA, btnN, btnB, sep].forEach(el => {
+      const liveFlt = document.getElementById("fmLiveFilters");
+      [btnM, btnA, btnN, btnC, btnB, sep].forEach(el => {
         if (el) el.style.display = isLive ? "none" : "";
       });
+      if (liveFlt) liveFlt.style.display = isLive ? "inline-flex" : "none";
+      const stSel = document.getElementById("fmMapStyle");
+      if (stSel) stSel.value = window._mapStyle || "dark";
+      const cabBtn = document.getElementById("fmBtnCables");
+      if (cabBtn) cabBtn.classList.toggle("active", !!window._showCables);
 
       const btnP = document.getElementById("fmBtnPrivacy");
       if (btnP) {
@@ -4066,6 +4293,21 @@
       canvas.addEventListener("mouseup", (e) => {
         const c = window._fullMapCam;
         const moved = Math.hypot(e.clientX - c.dragStartX, e.clientY - c.dragStartY);
+        if (moved < 5 && e.shiftKey) {
+          const rect = canvas.getBoundingClientRect();
+          const mx = e.clientX - rect.left;
+          const my = e.clientY - rect.top;
+          const vpGeom = getMapViewport(canvas._cssW || rect.width, canvas._cssH || rect.height, c, false);
+          const nx = (mx - vpGeom.ox) / vpGeom.worldPx;
+          const ny = (my - vpGeom.oy) / vpGeom.worldPx;
+          const lon = nx * 360 - 180;
+          const lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * ny))) * (180 / Math.PI);
+          if (window._mapRuler.length >= 2) window._mapRuler = [];
+          window._mapRuler.push({ lat, lon });
+          scheduleMapRedraw();
+          if (window._mapRuler.length === 1) showToast("Ruler start set — Shift+Click 2nd point to measure");
+          return;
+        }
         if (moved < 5 && c.hoverIdx >= 0) {
           focusFullMapHop(c.hoverIdx);
         }
@@ -4752,7 +4994,7 @@
       ctx.fillText("ONLY VLADIVOSTOK / NOVOSIBIRSK  •  WinDivert GeoIP Relay", 28, H - 20);
       ctx.fillStyle = "#9ca3af";
       ctx.font = "11.5px monospace";
-      const urlTxt = "github.com/zloybik/Only-Vladivostok-Server-Faceit-V2";
+      const urlTxt = "github.com/zloybik/Only-Vladivostok-Server-Faceit-V2" + (window._watermarkTag ? `  •  ${window._watermarkTag}` : "");
       const uw = ctx.measureText(urlTxt).width;
       ctx.fillText(urlTxt, W - uw - 28, H - 20);
 
