@@ -1234,7 +1234,10 @@
         <span id="acDot" class="status-dot off"></span>
         <span id="acText">AC: WAITING...</span>
       </div>
-      <span id="acSync" class="ac-strip-right wait">Sync: --</span>
+      <div style="display:flex; align-items:center; gap:6px;">
+        <span id="acSync" class="ac-strip-right wait">Sync: --</span>
+        <button type="button" id="btnSoundAlerts" class="mini-btn" title="Sound alert on AC wave & SYNC READY" onclick="toggleSoundAlerts()">🔕</button>
+      </div>
     </div>
 
     <!-- Vladivostok & Novosibirsk Route Diagnostic bar -->
@@ -1530,6 +1533,35 @@
         </div>
       </div>
 
+      <div class="section-title" id="tSecHotkeys">グローバルホットキー (デフォルトOFF)</div>
+      <div class="card">
+        <div class="row">
+          <div class="row-info">
+            <div class="row-title">
+              <span id="tHkTitle">ホットキーを有効化</span>
+              <span id="hotkeyBadge" class="ping-badge neutral">OFF</span>
+            </div>
+            <div class="row-sub" id="tHkSub">ゲーム中からワンキーで PANIC (0ms) / 再開 (WinAPI RegisterHotKey)</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="hotkeyEnabledSwitch" onchange="saveHotkeys()" />
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="row" style="gap:6px;">
+          <span class="row-sub" style="width:74px;">PANIC 0ms</span>
+          <input id="hkPanicInput" class="text-input" readonly placeholder="Click & press keys..." onkeydown="recordHotkey(event, this)" />
+          <button type="button" class="mini-btn" onclick="clearHotkey('hkPanicInput')">×</button>
+        </div>
+        <div class="row" style="gap:6px;">
+          <span class="row-sub" style="width:74px;">Resume</span>
+          <input id="hkResumeInput" class="text-input" readonly placeholder="Click & press keys..." onkeydown="recordHotkey(event, this)" />
+          <button type="button" class="mini-btn" onclick="clearHotkey('hkResumeInput')">×</button>
+        </div>
+        <div id="hkError" style="display:none; color:var(--red); font-family:monospace; font-size:10px;"></div>
+        <button type="button" class="btn btn-sm" id="tBtnSaveHk" onclick="saveHotkeys()">ホットキーを保存</button>
+      </div>
+
       <div class="section-title" id="tSecStats">ソケット / パケット統計</div>
       <div class="card" style="gap:6px;">
         <div class="row"><span class="row-sub">Delayed Packets</span><span id="stDelayed" class="ping-val">0</span></div>
@@ -1704,6 +1736,10 @@
         btnClearWg: "クリア",
         autoSafeTitle: "Auto-Safe (CS2起動時に自動停止)",
         autoSafeSub: "cs2.exe 起動中は自動で0ms一時停止（デフォルトOFF）",
+        secHotkeys: "グローバルホットキー (デフォルトOFF)",
+        hkTitle: "ホットキーを有効化",
+        hkSub: "ゲーム中からワンキーで PANIC (0ms) / 再開（未設定・デフォルトOFF）",
+        btnSaveHk: "ホットキーを保存",
         vvoDirect: "直通ケーブル (最良)",
         vvoNormal: "通常ルート",
         vvoDetour: "迂回ルート -> ExitLag推奨",
@@ -1769,6 +1805,10 @@
         btnClearWg: "Clear",
         autoSafeTitle: "Auto-Safe (pause on cs2.exe)",
         autoSafeSub: "Auto-pause to 0ms while cs2.exe is running (OFF by default)",
+        secHotkeys: "Global Hotkeys (OFF by default)",
+        hkTitle: "Enable Global Hotkeys",
+        hkSub: "Instant PANIC (0ms) / Resume from in-game (empty & OFF by default)",
+        btnSaveHk: "Save Hotkeys",
         vvoDirect: "Direct Cable",
         vvoNormal: "Normal Route",
         vvoDetour: "Detour -> Use ExitLag",
@@ -1843,6 +1883,10 @@
       document.getElementById("tBtnClearWg").textContent = t.btnClearWg;
       document.getElementById("tAutoSafeTitle").textContent = t.autoSafeTitle;
       document.getElementById("tAutoSafeSub").textContent = t.autoSafeSub;
+      document.getElementById("tSecHotkeys").textContent = t.secHotkeys;
+      document.getElementById("tHkTitle").textContent = t.hkTitle;
+      document.getElementById("tHkSub").textContent = t.hkSub;
+      document.getElementById("tBtnSaveHk").textContent = t.btnSaveHk;
       document.getElementById("btnCopyIsp").textContent = t.btnCopyIsp;
       document.getElementById("btnRetraceVvo").textContent = t.btnRetrace;
       document.getElementById("btnSaveMapPng").textContent = t.btnSavePng;
@@ -2088,7 +2132,8 @@
       }
       const changedAgo = Number(st.rules_changed_ago_sec || 0);
       const syncTarget = 600;
-      if (ac.detected && changedAgo >= syncTarget) {
+      const isSyncReady = Boolean(ac.detected && changedAgo >= syncTarget);
+      if (isSyncReady) {
         acSync.className = "ac-strip-right ready";
         acSync.textContent = currentLang === "ja" ? "反映: READY" : "SYNC: READY";
       } else if (ac.detected) {
@@ -2100,6 +2145,46 @@
       } else {
         acSync.className = "ac-strip-right";
         acSync.textContent = currentLang === "ja" ? "AC未検出" : "No AC wave";
+      }
+
+      // Trigger Web Audio chimes on AC detection or SYNC READY transitions
+      if (window._prevAcDetected === false && ac.detected) {
+        playAlertChime("ac");
+      }
+      if (window._prevSyncReady === false && isSyncReady) {
+        playAlertChime("ready");
+        showToast(currentLang === "ja" ? "🔔 SYNC READY — FACEIT を更新してプレイ！" : "🔔 SYNC READY — Refresh FACEIT!");
+      }
+      window._prevAcDetected = !!ac.detected;
+      window._prevSyncReady = isSyncReady;
+      syncSoundBtnUi();
+
+      // Global Hotkeys UI state
+      const hk = st.hotkeys || {};
+      const hkSw = document.getElementById("hotkeyEnabledSwitch");
+      if (hkSw) hkSw.checked = !!hk.enabled;
+      const hkP = document.getElementById("hkPanicInput");
+      if (hkP && document.activeElement !== hkP) hkP.value = hk.panic || "";
+      const hkR = document.getElementById("hkResumeInput");
+      if (hkR && document.activeElement !== hkR) hkR.value = hk.resume || "";
+      const hkBadge = document.getElementById("hotkeyBadge");
+      if (hkBadge) {
+        const activeCount = (hk.active_panic ? 1 : 0) + (hk.active_resume ? 1 : 0);
+        if (hk.enabled && activeCount > 0) {
+          hkBadge.className = "ping-badge exempt";
+          hkBadge.textContent = `ACTIVE (${activeCount})`;
+        } else if (hk.enabled) {
+          hkBadge.className = "ping-badge penalized";
+          hkBadge.textContent = "NO KEYS";
+        } else {
+          hkBadge.className = "ping-badge neutral";
+          hkBadge.textContent = "OFF";
+        }
+      }
+      const hkErr = document.getElementById("hkError");
+      if (hkErr) {
+        hkErr.textContent = hk.error || "";
+        hkErr.style.display = hk.error ? "block" : "none";
       }
 
       // Ban mode toggle buttons
@@ -4522,6 +4607,98 @@
       render(res.status);
       showToast("Re-checking Vladivostok ping...");
       setTimeout(refreshStatus, 2000);
+    }
+
+    window._soundAlertsOn = localStorage.getItem("pf_sound_alerts") === "1";
+
+    function syncSoundBtnUi() {
+      const btn = document.getElementById("btnSoundAlerts");
+      if (!btn) return;
+      btn.textContent = window._soundAlertsOn ? "🔔" : "🔕";
+      btn.style.color = window._soundAlertsOn ? "#4ade80" : "#777";
+      btn.style.borderColor = window._soundAlertsOn ? "#23542f" : "#3a3a3a";
+    }
+
+    function playAlertChime(kind) {
+      if (!window._soundAlertsOn && kind !== "test") return;
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        const ctx = new AudioCtx();
+        const notes = kind === "ready"
+          ? [523.25, 659.25, 783.99]
+          : (kind === "ac" ? [493.88, 659.25] : [659.25]);
+        notes.forEach((freq, idx) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = "sine";
+          osc.frequency.value = freq;
+          const t0 = ctx.currentTime + idx * 0.11;
+          gain.gain.setValueAtTime(0.001, t0);
+          gain.gain.exponentialRampToValueAtTime(0.09, t0 + 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.28);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(t0);
+          osc.stop(t0 + 0.30);
+        });
+      } catch (e) {}
+    }
+
+    function toggleSoundAlerts() {
+      window._soundAlertsOn = !window._soundAlertsOn;
+      localStorage.setItem("pf_sound_alerts", window._soundAlertsOn ? "1" : "0");
+      syncSoundBtnUi();
+      if (window._soundAlertsOn) {
+        playAlertChime("test");
+        showToast(currentLang === "ja" ? "🔔 音声アラート ON（AC検出 / SYNC READY）" : "🔔 Sound Alerts ON (AC wave / SYNC READY)");
+      } else {
+        showToast(currentLang === "ja" ? "🔕 音声アラート OFF" : "🔕 Sound Alerts OFF");
+      }
+    }
+
+    function recordHotkey(e, inputEl) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === "Escape" || e.key === "Backspace") {
+        inputEl.value = "";
+        return;
+      }
+      const ignore = new Set(["Control", "Shift", "Alt", "Meta"]);
+      if (ignore.has(e.key)) return;
+      const parts = [];
+      if (e.ctrlKey) parts.push("Ctrl");
+      if (e.altKey) parts.push("Alt");
+      if (e.shiftKey) parts.push("Shift");
+      let keyName = e.key;
+      if (/^F([1-9]|1[0-2])$/i.test(keyName)) keyName = keyName.toUpperCase();
+      else if (keyName.length === 1 && /[a-z0-9]/i.test(keyName)) keyName = keyName.toUpperCase();
+      else if (["Home", "End", "Insert", "Delete", "Pause", "PageUp", "PageDown"].includes(keyName)) {
+        keyName = keyName;
+      } else {
+        showToast("Use F1-F12, A-Z, 0-9, Home/End/Insert/Delete");
+        return;
+      }
+      parts.push(keyName);
+      inputEl.value = parts.join("+");
+    }
+
+    function clearHotkey(id) {
+      const el = document.getElementById(id);
+      if (el) el.value = "";
+    }
+
+    async function saveHotkeys() {
+      const enabled = !!document.getElementById("hotkeyEnabledSwitch").checked;
+      const panic = (document.getElementById("hkPanicInput").value || "").trim();
+      const resume = (document.getElementById("hkResumeInput").value || "").trim();
+      try {
+        const res = await api("POST", "/hotkeys", { enabled, panic, resume, save: true });
+        render(res.status);
+        showToast(enabled ? "Saved Global Hotkeys!" : "Global Hotkeys: OFF");
+      } catch (e) {
+        showToast("Hotkey error: " + e.message);
+      }
     }
 
     async function toggleAutoSafe(enabled) {

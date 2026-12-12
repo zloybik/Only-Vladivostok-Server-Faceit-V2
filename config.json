@@ -101,6 +101,11 @@
     "enabled": false,
     "game_process": "cs2.exe"
   },
+  "hotkeys": {
+    "enabled": false,
+    "panic": "",
+    "resume": ""
+  },
   "vvo_probe": {
     "enabled": true,
     "target_ip": "5.101.218.35",

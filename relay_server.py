@@ -3098,6 +3098,214 @@ class AutoSafeWatcher:
         self._thread.join(timeout=1.5)
 
 
+_HOTKEY_MODS: Dict[str, int] = {
+    "ALT": 0x0001,
+    "CTRL": 0x0002,
+    "CONTROL": 0x0002,
+    "SHIFT": 0x0004,
+    "WIN": 0x0008,
+    "META": 0x0008,
+}
+
+_HOTKEY_VKS: Dict[str, int] = {
+    **{f"F{i}": 0x6F + i for i in range(1, 13)},
+    **{chr(c): c for c in range(ord("A"), ord("Z") + 1)},
+    **{str(d): 0x30 + d for d in range(10)},
+    "HOME": 0x24,
+    "END": 0x23,
+    "INSERT": 0x2D,
+    "DELETE": 0x2E,
+    "PAUSE": 0x13,
+    "PAGEUP": 0x21,
+    "PAGEDOWN": 0x22,
+}
+
+
+def _parse_hotkey_combo(combo: str) -> Optional[Tuple[int, int]]:
+    raw = str(combo or "").strip()
+    if not raw:
+        return None
+    parts = [p.strip().upper() for p in raw.split("+") if p.strip()]
+    if not parts:
+        return None
+    mods = 0x4000  # MOD_NOREPEAT
+    vk: Optional[int] = None
+    for part in parts:
+        if part in _HOTKEY_MODS:
+            mods |= _HOTKEY_MODS[part]
+        elif part in _HOTKEY_VKS:
+            vk = _HOTKEY_VKS[part]
+        else:
+            return None
+    if vk is None:
+        return None
+    return mods, vk
+
+
+class GlobalHotkeyManager:
+    """Optional user-configured WinAPI RegisterHotKey listener (OFF & empty by default)."""
+
+    def __init__(
+        self,
+        config: Dict[str, Any],
+        engine: PolicyEngine,
+        save_fn: Callable[[], None],
+    ) -> None:
+        self._config = config
+        self._engine = engine
+        self._save_fn = save_fn
+        self._lock = threading.Lock()
+        self._stop_event = threading.Event()
+        self._reload_event = threading.Event()
+
+        self.enabled: bool = False
+        self.panic_combo: str = ""
+        self.resume_combo: str = ""
+        self.active_panic: bool = False
+        self.active_resume: bool = False
+        self.last_error: str = ""
+        self._load_from_config()
+
+        self._thread = threading.Thread(
+            target=self._loop, name="global-hotkeys", daemon=True
+        )
+        self._thread.start()
+
+    def _load_from_config(self) -> None:
+        hcfg = self._config.get("hotkeys", {})
+        self.enabled = bool(hcfg.get("enabled", False))
+        self.panic_combo = str(hcfg.get("panic", "")).strip()
+        self.resume_combo = str(hcfg.get("resume", "")).strip()
+
+    def update(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        with self._lock:
+            hcfg = self._config.setdefault(
+                "hotkeys", {"enabled": False, "panic": "", "resume": ""}
+            )
+            if "enabled" in payload:
+                hcfg["enabled"] = bool(payload["enabled"])
+            if "panic" in payload:
+                hcfg["panic"] = str(payload["panic"] or "").strip()
+            if "resume" in payload:
+                hcfg["resume"] = str(payload["resume"] or "").strip()
+            self._load_from_config()
+            if payload.get("save"):
+                self._save_fn()
+        self._reload_event.set()
+        time.sleep(0.08)
+        return self.snapshot()
+
+    def _loop(self) -> None:
+        if os.name != "nt":
+            return
+        user32 = ctypes.windll.user32
+        WM_HOTKEY = 0x0312
+        PM_REMOVE = 0x0001
+        ID_PANIC = 1
+        ID_RESUME = 2
+
+        class MSG(ctypes.Structure):
+            _fields_ = [
+                ("hwnd", ctypes.c_void_p),
+                ("message", ctypes.c_uint),
+                ("wParam", ctypes.c_size_t),
+                ("lParam", ctypes.c_ssize_t),
+                ("time", ctypes.c_uint),
+                ("pt_x", ctypes.c_long),
+                ("pt_y", ctypes.c_long),
+            ]
+
+        def _unregister_all() -> None:
+            try:
+                user32.UnregisterHotKey(None, ID_PANIC)
+            except Exception:
+                pass
+            try:
+                user32.UnregisterHotKey(None, ID_RESUME)
+            except Exception:
+                pass
+            with self._lock:
+                self.active_panic = False
+                self.active_resume = False
+
+        def _apply_bindings() -> None:
+            _unregister_all()
+            with self._lock:
+                enabled = self.enabled
+                p_str = self.panic_combo
+                r_str = self.resume_combo
+                self.last_error = ""
+            if not enabled:
+                return
+            errs: List[str] = []
+            ok_p = False
+            ok_r = False
+            if p_str:
+                parsed = _parse_hotkey_combo(p_str)
+                if parsed is None:
+                    errs.append(f"Invalid panic key: {p_str}")
+                elif user32.RegisterHotKey(None, ID_PANIC, parsed[0], parsed[1]):
+                    ok_p = True
+                else:
+                    errs.append(f"Key already in use: {p_str}")
+            if r_str:
+                parsed = _parse_hotkey_combo(r_str)
+                if parsed is None:
+                    errs.append(f"Invalid resume key: {r_str}")
+                elif user32.RegisterHotKey(None, ID_RESUME, parsed[0], parsed[1]):
+                    ok_r = True
+                else:
+                    errs.append(f"Key already in use: {r_str}")
+            with self._lock:
+                self.active_panic = ok_p
+                self.active_resume = ok_r
+                self.last_error = "; ".join(errs)
+
+        _apply_bindings()
+        msg = MSG()
+        try:
+            while not self._stop_event.is_set():
+                if self._reload_event.is_set():
+                    self._reload_event.clear()
+                    _apply_bindings()
+                while user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, PM_REMOVE):
+                    if msg.message == WM_HOTKEY:
+                        if msg.wParam == ID_PANIC:
+                            self._engine.panic_reset()
+                            print(
+                                f"\n{Ansi.BOLD}{Ansi.YELLOW}HOTKEY PANIC:{Ansi.RESET} "
+                                f"Global filter paused (0 ms).\n",
+                                flush=True,
+                            )
+                        elif msg.wParam == ID_RESUME:
+                            self._engine.apply_toggle(
+                                {"global_enabled": True, "ban_mode": "drop", "save": False}
+                            )
+                            print(
+                                f"\n{Ansi.BOLD}{Ansi.GREEN}HOTKEY RESUME:{Ansi.RESET} "
+                                f"Global filter active (DROP 100%).\n",
+                                flush=True,
+                            )
+                self._stop_event.wait(timeout=0.05)
+        finally:
+            _unregister_all()
+
+    def snapshot(self) -> Dict[str, Any]:
+        with self._lock:
+            return {
+                "enabled": self.enabled,
+                "panic": self.panic_combo,
+                "resume": self.resume_combo,
+                "active_panic": self.active_panic,
+                "active_resume": self.active_resume,
+                "error": self.last_error,
+            }
+
+    def stop(self) -> None:
+        self._stop_event.set()
+        self._thread.join(timeout=1.5)
+
+
 def make_control_handler(
     engine: PolicyEngine,
     interceptor: WinDivertInterceptor,
@@ -3106,6 +3314,7 @@ def make_control_handler(
     updater: UpdateChecker,
     vvo_probe: VladivostokProbe,
     auto_safe: AutoSafeWatcher,
+    hotkeys: GlobalHotkeyManager,
     expected_token: str,
 ) -> type[BaseHTTPRequestHandler]:
     class ControlHandler(BaseHTTPRequestHandler):
@@ -3144,6 +3353,7 @@ def make_control_handler(
             merged["update"] = updater.snapshot()
             merged["vvo_probe"] = vvo_probe.snapshot()
             merged["auto_safe"] = auto_safe.snapshot()
+            merged["hotkeys"] = hotkeys.snapshot()
             return merged
 
         def do_GET(self) -> None:
@@ -3264,6 +3474,12 @@ def make_control_handler(
                         200,
                         {"ok": True, "status": self._full_status(engine.status_snapshot())},
                     )
+                elif path == "/hotkeys":
+                    hotkeys.update(payload)
+                    self._send_json(
+                        200,
+                        {"ok": True, "status": self._full_status(engine.status_snapshot())},
+                    )
                 elif path == "/update-geoip":
                     started = interceptor.resolver.update_mmdb_async()
                     self._send_json(
@@ -3315,6 +3531,7 @@ def run_server(config_path: str, open_ui: bool = False) -> None:
     auto_safe = AutoSafeWatcher(
         engine.config, engine, interceptor.socket_mapper, engine.save_to_disk
     )
+    hotkeys = GlobalHotkeyManager(engine.config, engine, engine.save_to_disk)
 
     handler_cls = make_control_handler(
         engine,
@@ -3324,6 +3541,7 @@ def run_server(config_path: str, open_ui: bool = False) -> None:
         updater,
         vvo_probe,
         auto_safe,
+        hotkeys,
         auth_token,
     )
     try:
@@ -3407,6 +3625,7 @@ def run_server(config_path: str, open_ui: bool = False) -> None:
     except KeyboardInterrupt:
         pass
     finally:
+        hotkeys.stop()
         auto_safe.stop()
         vvo_probe.stop()
         interceptor.stop()
