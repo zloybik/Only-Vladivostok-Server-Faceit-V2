@@ -1647,6 +1647,12 @@
         </div>
 
         <div class="row" style="border-top: 1px solid #252525; padding-top: 8px; gap:6px;">
+          <span class="row-sub" style="flex:1;">Ping Floor (ms, 0=off, natural target)</span>
+          <input id="pingFloorInput" type="number" min="0" max="1500" step="25" class="num-input" style="width:68px;" value="0" />
+          <button type="button" class="btn btn-sm" onclick="applyPingFloor()">Set</button>
+        </div>
+
+        <div class="row" style="border-top: 1px solid #252525; padding-top: 8px; gap:6px;">
           <span class="row-sub" style="flex:1;">NSK Soft Delay (ms, 0=normal)</span>
           <input id="nskSoftInput" type="number" min="0" max="3000" step="20" class="num-input" style="width:68px;" value="0" />
           <button type="button" class="btn btn-sm" onclick="applyNskSoftDelay()">Set</button>
@@ -1833,6 +1839,10 @@
           <button type="button" class="btn btn-sm" onclick="runDiagTool('mtu')">🔬 MTU 1472</button>
           <button type="button" class="btn btn-sm" onclick="runDiagTool('bufferbloat')">⚡ Bufferbloat</button>
           <button type="button" class="btn btn-sm" onclick="runDiagTool('ping-race')">🆚 6-Region Race</button>
+          <button type="button" class="btn btn-sm" onclick="runDiagTool('flush-dns')">🧹 Flush DNS</button>
+          <button type="button" class="btn btn-sm" onclick="runDiagTool('route-table')">🔀 Default Routes</button>
+          <button type="button" class="btn btn-sm" onclick="showLiveSockets()">🔍 AC Sockets</button>
+          <button type="button" class="btn btn-sm" style="color:#86efac; border-color:#23542f;" onclick="runFullAudit()">🧪 Full Audit</button>
         </div>
         <div id="diagOutput" style="display:none; background:#11131a; border:1px solid #262b38; border-radius:5px; padding:7px 8px; font-family:monospace; font-size:10px; color:#d1d5db; line-height:1.5;"></div>
         <div class="row" style="gap:5px; border-top:1px solid #252525; padding-top:7px;">
@@ -2578,6 +2588,8 @@
       if (jIn && document.activeElement !== jIn) jIn.value = st.jitter_ms || 0;
       const lIn = document.getElementById("lossInput");
       if (lIn && document.activeElement !== lIn) lIn.value = st.loss_pct || 0;
+      const pfIn = document.getElementById("pingFloorInput");
+      if (pfIn && document.activeElement !== pfIn) pfIn.value = st.ping_floor_ms || 0;
       const nskIn = document.getElementById("nskSoftInput");
       if (nskIn && document.activeElement !== nskIn) nskIn.value = st.nsk_custom_delay_ms || 0;
       const drSw = document.getElementById("dryRunSwitch");
@@ -2640,8 +2652,11 @@
           : "UDP Ports: waiting for traffic...";
       }
 
-      // Live tab
-      const peers = st.telemetry_peers || [];
+      // Live tab (pin Vladivostok & Novosibirsk to top + 1-click Copy /24)
+      const peers = [...(st.telemetry_peers || [])].sort((a, b) => {
+        const pin = loc => (/vladivostok/i.test(loc) ? 0 : (/novosibirsk/i.test(loc) ? 1 : 2));
+        return pin(a.location) - pin(b.location);
+      });
       const lbody = document.getElementById("liveTableBody");
       if (!peers.length) {
         lbody.innerHTML = `<tr><td class="row-sub">${t.noLive}</td></tr>`;
@@ -2650,17 +2665,19 @@
           const isDrop = p.verdict === "drop";
           const isDel = p.verdict === "delay" || (p.real_delay_ms || 0) > 0;
           const isByp = String(p.action || "").startsWith("BYPASS");
+          const isPin = /vladivostok|novosibirsk/i.test(p.location || "");
           const badge = isDrop
             ? `<span class="ping-badge penalized">DROP</span>`
             : (isDel
                 ? `<span class="ping-badge penalized">+${p.real_delay_ms}ms</span>`
                 : `<span class="ping-badge ${isByp ? "exempt" : "neutral"}">${isByp ? "ALLOW 0ms" : "0ms"}</span>`);
           const rtt = p.measured_rtt_ms != null ? `${Math.round(p.measured_rtt_ms)}ms` : "-";
+          const sub24 = String(p.ip || "").replace(/\.\d+$/, ".0/24");
           return `
             <tr>
               <td>
-                <div class="ping-name">${p.location}</div>
-                <div class="row-sub" style="font-family:monospace;">${p.ip}${p.port ? ":" + p.port : ""}</div>
+                <div class="ping-name">${isPin ? "📌 " : ""}${p.location}</div>
+                <div class="row-sub" style="font-family:monospace;">${p.ip}${p.port ? ":" + p.port : ""} <button type="button" class="mini-btn" style="padding:0 4px; margin-left:4px;" onclick="copyTextQuick('${sub24}')">/24</button></div>
               </td>
               <td class="ping-val">${rtt} ${badge}</td>
             </tr>
@@ -5349,10 +5366,67 @@
           box.innerHTML = (res.results || []).map((r, i) =>
             `<div>${i + 1}. <b>${r.region}</b>: <span style="color:${r.ping_ms != null && r.ping_ms < 50 ? "#4ade80" : (r.ping_ms <= 120 ? "#facc15" : "#f87171")};">${r.ping_ms != null ? r.ping_ms + "ms" : "timeout"}</span> (±${r.jitter_ms ?? 0}ms, ${r.loss_pct ?? 0}%)</div>`
           ).join("");
+        } else if (kind === "flush-dns") {
+          box.innerHTML = `<span style="color:#4ade80;">✅ DNS Cache Flushed</span><br>${res.output || "Done"}`;
+        } else if (kind === "route-table") {
+          const rs = res.routes || [];
+          box.innerHTML = `<b>Active Default Routes (0.0.0.0):</b><br>` + (rs.length ? rs.map(r => `<div>${r}</div>`).join("") : "None");
         }
       } catch (e) {
         box.textContent = "Error: " + e.message;
       }
+    }
+
+    async function copyTextQuick(txt) {
+      try { await navigator.clipboard.writeText(txt); } catch (e) {}
+      showToast(`Copied: ${txt}`);
+    }
+
+    async function showLiveSockets() {
+      const box = document.getElementById("diagOutput");
+      box.style.display = "block";
+      box.textContent = "Loading FACEIT UDP sockets...";
+      try {
+        const res = await api("GET", "/sockets");
+        const list = res.sockets || [];
+        box.innerHTML = `<b>Active FACEIT/CS2 UDP Sockets (${list.length}):</b><br>` + (
+          list.length
+            ? list.slice(0, 15).map(s => `<div>${s.process} (PID ${s.pid}) :${s.local_port}</div>`).join("")
+            : "No active sockets detected right now."
+        );
+      } catch (e) {
+        box.textContent = "Error: " + e.message;
+      }
+    }
+
+    async function runFullAudit() {
+      const box = document.getElementById("diagOutput");
+      box.style.display = "block";
+      box.innerHTML = `<span style="color:#facc15;">🧪 Running Full Audit (Doctor + DNS + MTU + 6-Region)...</span>`;
+      try {
+        const [doc, dns, mtu, race] = await Promise.all([
+          api("POST", "/network-doctor", {}),
+          api("POST", "/diag/dns", {}),
+          api("POST", "/diag/mtu", {}),
+          api("POST", "/diag/ping-race", {})
+        ]);
+        const bestDns = (dns.results || [])[0];
+        const bestReg = (race.results || [])[0];
+        box.innerHTML =
+          `<div><b>🧪 FULL AUDIT SUMMARY</b> — Doctor Grade: <b style="color:#4ade80;">${doc.doctor?.grade || "?"}</b></div>` +
+          `<div>• Best DNS: <b>${bestDns ? bestDns.name + " (" + bestDns.ping_ms + "ms)" : "N/A"}</b></div>` +
+          `<div>• Optimal MTU: <b>${mtu.result?.mtu || "Blocked"}</b></div>` +
+          `<div>• Fastest FACEIT Server: <b>${bestReg ? bestReg.region + " (" + bestReg.ping_ms + "ms)" : "N/A"}</b></div>`;
+      } catch (e) {
+        box.textContent = "Audit error: " + e.message;
+      }
+    }
+
+    async function applyPingFloor() {
+      const ping_floor_ms = Math.max(0, parseInt(document.getElementById("pingFloorInput").value || "0", 10));
+      const res = await api("POST", "/toggle", { ping_floor_ms, save: true });
+      render(res.status);
+      showToast(ping_floor_ms > 0 ? `Ping Floor: ${ping_floor_ms}ms` : "Ping Floor: OFF");
     }
 
     async function copyJpIspTicket() {

@@ -1339,6 +1339,7 @@ class PolicyEngine:
         self.strict_whitelist: bool = False
         self.dry_run: bool = False
         self.extra_delay_ms: int = 1000
+        self.ping_floor_ms: int = 0
         self.jitter_ms: int = 0
         self.loss_pct: int = 0
         self.delay_direction: str = "outbound"
@@ -1392,6 +1393,7 @@ class PolicyEngine:
             self.strict_whitelist = bool(delay_cfg.get("strict_whitelist", False))
             self.dry_run = bool(delay_cfg.get("dry_run", False))
             self.extra_delay_ms = max(0, int(delay_cfg.get("extra_delay_ms", 1000)))
+            self.ping_floor_ms = max(0, min(1500, int(delay_cfg.get("ping_floor_ms", 0))))
             self.jitter_ms = max(0, min(500, int(delay_cfg.get("jitter_ms", 0))))
             self.loss_pct = max(0, min(100, int(delay_cfg.get("loss_pct", 0))))
             raw_cd = delay_cfg.get("city_custom_delays", {})
@@ -1589,6 +1591,9 @@ class PolicyEngine:
 
             if "jitter_ms" in payload:
                 delay_cfg["jitter_ms"] = max(0, min(500, int(payload["jitter_ms"])))
+
+            if "ping_floor_ms" in payload:
+                delay_cfg["ping_floor_ms"] = max(0, min(1500, int(payload["ping_floor_ms"])))
 
             if "loss_pct" in payload:
                 delay_cfg["loss_pct"] = max(0, min(100, int(payload["loss_pct"])))
@@ -1867,6 +1872,7 @@ class PolicyEngine:
                 "strict_whitelist": self.strict_whitelist,
                 "dry_run": self.dry_run,
                 "extra_delay_ms": self.extra_delay_ms,
+                "ping_floor_ms": self.ping_floor_ms,
                 "jitter_ms": self.jitter_ms,
                 "loss_pct": self.loss_pct,
                 "nsk_custom_delay_ms": self.city_custom_delays.get("novosibirsk", 0),
@@ -2434,6 +2440,9 @@ class WinDivertInterceptor:
                     ps = self._port_stats.setdefault(port, {"count": 0, "bytes": 0})
                     ps["count"] += 1
                     ps["bytes"] += pkt_len
+
+            if self.engine.ping_floor_ms > 0 and verdict == "delay" and measured_rtt is not None:
+                total_delay_ms = max(10, int(self.engine.ping_floor_ms - measured_rtt))
 
             if self.engine.dry_run:
                 self._safe_send(packet)
@@ -3977,6 +3986,14 @@ def make_control_handler(
                 )
             elif path == "/config/export":
                 self._send_json(200, engine.export_backup())
+            elif path == "/sockets":
+                with interceptor.socket_mapper._lock:
+                    udp_socks = [
+                        {"proto": "UDP", "local_port": lp, "pid": pid, "process": pname}
+                        for lp, (pid, pname) in interceptor.socket_mapper._udp_map.items()
+                        if pname in ("faceitservice.exe", "faceitclient.exe", "cs2.exe")
+                    ]
+                self._send_json(200, {"ok": True, "sockets": udp_socks[:40]})
             elif path == "/export/csv":
                 peers = interceptor.stats().get("telemetry_peers", [])
                 lines = ["ip,location,proto,port,verdict,action,measured_rtt_ms,hits,last_seen_ago_sec"]
@@ -4077,6 +4094,25 @@ def make_control_handler(
                     self._send_json(200, {"ok": True, "result": vvo_probe.run_bufferbloat_test()})
                 elif path == "/diag/ping-race":
                     self._send_json(200, {"ok": True, "results": vvo_probe.run_ping_race()})
+                elif path == "/diag/flush-dns":
+                    res = subprocess.run(
+                        ["ipconfig", "/flushdns"],
+                        capture_output=True,
+                        text=True,
+                        timeout=4.0,
+                        creationflags=0x08000000,
+                    )
+                    self._send_json(200, {"ok": res.returncode == 0, "output": (res.stdout or "").strip()[:300]})
+                elif path == "/diag/route-table":
+                    res = subprocess.run(
+                        ["route", "print", "0.0.0.0"],
+                        capture_output=True,
+                        text=True,
+                        timeout=4.0,
+                        creationflags=0x08000000,
+                    )
+                    lines = [ln.strip() for ln in (res.stdout or "").splitlines() if "0.0.0.0" in ln][:8]
+                    self._send_json(200, {"ok": True, "routes": lines})
                 elif path == "/auto-safe":
                     auto_safe.update(payload)
                     self._send_json(
@@ -4176,6 +4212,32 @@ def make_control_handler(
                                 "Global IPv6 active (disable IPv6 on NIC if EU servers leak)"
                                 if has_global_v6
                                 else "No global IPv6 leak detected"
+                            ),
+                        }
+                    )
+                    # Wi-Fi vs Ethernet check (#75)
+                    wifi_on = False
+                    try:
+                        w_res = subprocess.run(
+                            ["netsh", "wlan", "show", "interfaces"],
+                            capture_output=True,
+                            text=True,
+                            timeout=2.5,
+                            creationflags=0x08000000,
+                        )
+                        if "connected" in (w_res.stdout or "").lower():
+                            wifi_on = True
+                    except Exception:
+                        pass
+                    checks.append(
+                        {
+                            "id": "wifi",
+                            "status": "warn" if wifi_on else "ok",
+                            "label": "Network Adapter",
+                            "detail": (
+                                "Wi-Fi connected (Ethernet cable recommended for lower jitter)"
+                                if wifi_on
+                                else "Ethernet / Wired adapter"
                             ),
                         }
                     )
