@@ -1260,6 +1260,32 @@
     }
     .faq-q { color: #fff; font-weight: 700; cursor: pointer; font-size: 10.5px; }
     .faq-a { color: #9ca3af; font-size: 10px; margin-top: 3px; line-height: 1.45; }
+    .cables-popover {
+      display: none;
+      position: absolute;
+      top: 48px;
+      right: 14px;
+      width: 280px;
+      background: rgba(13, 15, 22, 0.96);
+      border: 1px solid #2e3446;
+      border-radius: 7px;
+      padding: 8px 10px;
+      z-index: 30;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65);
+      font-family: monospace;
+      font-size: 10.5px;
+      color: #e5e7eb;
+    }
+    .cables-popover.open { display: block; }
+    .cable-opt {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 0;
+      cursor: pointer;
+      color: #cbd5e1;
+    }
+    .cable-opt:hover { color: #fff; }
   </style>
 </head>
 <body>
@@ -1892,7 +1918,7 @@
           <option value="topo">Topo</option>
           <option value="grid">Offline Grid</option>
         </select>
-        <button type="button" id="fmBtnCables" class="map-ctrl-btn active" title="Toggle RJCN / HSCS subsea cables" onclick="toggleSubseaCables()">Cables</button>
+        <button type="button" id="fmBtnCables" class="map-ctrl-btn active" title="Toggle individual Northeast Asia cables" onclick="toggleCablesPopover()">Cables ▾</button>
         <input id="fmSearchInput" class="map-ctrl-btn" style="width:92px; text-align:left; cursor:text;" placeholder="Find node..." onkeydown="if(event.key==='Enter') searchMapNode(this.value)" />
         <button type="button" id="fmBtnWatermark" class="map-ctrl-btn" title="Set custom @watermark on exported PNGs" onclick="promptWatermark()">@Tag</button>
         <button type="button" id="fmBtnPrivacy" class="map-ctrl-btn" title="Streamer / Privacy Mode: hide your city & first-hop IP" onclick="togglePrivacyMode()">🔒 Privacy</button>
@@ -1920,6 +1946,7 @@
         <div id="mapInspWhy" class="map-insp-why"></div>
         <div id="mapInspTip" class="map-insp-tip"></div>
       </div>
+      <div id="cablesPopover" class="cables-popover"></div>
       <div id="fullMapTooltip" class="map-tooltip"></div>
     </div>
     <div id="fullMapHops" class="map-modal-hops"></div>
@@ -2815,60 +2842,125 @@
     const SUBSEA_CABLES = [
       // Japan <-> Vladivostok (Subsea)
       {
+        id: "rjcn",
         name: "RJCN (Naoetsu-Nakhodka | 900km)",
         kind: "subsea",
         coords: [[138.24, 37.18], [136.5, 39.2], [134.8, 41.1], [132.89, 42.82]]
       },
       {
+        id: "hscs",
         name: "HSCS (Sapporo-Vladivostok)",
         kind: "subsea",
         coords: [[141.32, 43.24], [138.2, 43.4], [135.1, 43.25], [131.89, 43.12]]
       },
       // South Korea <-> Vladivostok & Japan (Subsea)
       {
+        id: "rjk",
         name: "RJK (Busan-Vladivostok)",
         kind: "subsea",
         coords: [[129.07, 35.18], [131.2, 38.0], [132.1, 40.8], [131.89, 43.12]]
       },
       {
+        id: "kjcn",
         name: "KJCN (Busan-Fukuoka)",
         kind: "subsea",
         coords: [[129.07, 35.18], [129.7, 34.4], [130.4, 33.59]]
       },
       // China <-> Korea & Japan (Subsea + Cross-Border Land)
       {
+        id: "eac",
         name: "EAC / APCN-2 (Shanghai-Busan-Tokyo)",
         kind: "subsea",
         coords: [[121.47, 31.23], [126.0, 33.2], [129.07, 35.18], [133.5, 33.2], [139.65, 35.68]]
       },
       {
-        name: "CN-RU Fiber (Beijing-Harbin-Vladivostok)",
+        id: "cnru",
+        name: "CN-RU Fiber (Beijing-Harbin-VVO)",
         kind: "land",
         coords: [[116.41, 39.90], [123.43, 41.80], [126.53, 45.80], [131.16, 44.39], [131.89, 43.12]]
       },
       // Taiwan <-> Okinawa / Japan / Shanghai (Subsea)
       {
+        id: "apg",
         name: "APG / TSE-1 (Taipei-Okinawa-Tokyo)",
         kind: "subsea",
         coords: [[121.56, 25.03], [127.68, 26.21], [134.5, 31.2], [139.65, 35.68]]
       },
       {
+        id: "twsh",
         name: "Taiwan Strait (Taipei-Shanghai)",
         kind: "subsea",
         coords: [[121.56, 25.03], [122.4, 28.2], [121.47, 31.23]]
       },
       // Mongolia <-> Siberia / Vladivostok & Beijing (Land)
       {
-        name: "Trans-Mongolian (Ulaanbaatar-Irkutsk-VVO)",
+        id: "mnvvo",
+        name: "Trans-Mongolian (Ulaanbaatar-VVO)",
         kind: "land",
         coords: [[106.91, 47.92], [104.30, 52.29], [113.50, 52.03], [127.54, 50.28], [135.08, 48.48], [131.89, 43.12]]
       },
       {
+        id: "mncn",
         name: "Mongolia-China (Ulaanbaatar-Beijing)",
         kind: "land",
         coords: [[106.91, 47.92], [111.98, 43.65], [116.41, 39.90]]
       }
     ];
+
+    window._enabledCables = (() => {
+      try {
+        const saved = JSON.parse(localStorage.getItem("pf_cables_mask") || "null");
+        if (saved && typeof saved === "object") return saved;
+      } catch (e) {}
+      const def = {};
+      SUBSEA_CABLES.forEach(c => { def[c.id] = true; });
+      return def;
+    })();
+
+    function saveCablesMask() {
+      localStorage.setItem("pf_cables_mask", JSON.stringify(window._enabledCables));
+      const anyOn = SUBSEA_CABLES.some(c => window._enabledCables[c.id] !== false);
+      const btn = document.getElementById("fmBtnCables");
+      if (btn) btn.classList.toggle("active", anyOn);
+      scheduleMapRedraw();
+    }
+
+    function renderCablesPopover() {
+      const pop = document.getElementById("cablesPopover");
+      if (!pop) return;
+      pop.innerHTML =
+        `<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; border-bottom:1px solid #242836; padding-bottom:5px;">` +
+        `<b style="color:#67e8f9;">Northeast Asia Cables</b>` +
+        `<div style="display:flex; gap:4px;">` +
+        `<button type="button" class="mini-btn" onclick="setAllCables(true)">All ON</button>` +
+        `<button type="button" class="mini-btn" onclick="setAllCables(false)">All OFF</button>` +
+        `<button type="button" class="mini-btn" onclick="toggleCablesPopover(false)">×</button>` +
+        `</div></div>` +
+        SUBSEA_CABLES.map(c => {
+          const on = window._enabledCables[c.id] !== false;
+          const dot = c.kind === "land" ? "#a78bfa" : "#22d3ee";
+          return `<label class="cable-opt"><input type="checkbox" ${on ? "checked" : ""} onchange="toggleSingleCable('${c.id}', this.checked)" /><span style="color:${dot};">●</span><span>${c.name}</span></label>`;
+        }).join("");
+    }
+
+    function toggleCablesPopover(force) {
+      const pop = document.getElementById("cablesPopover");
+      if (!pop) return;
+      const open = force != null ? !!force : !pop.classList.contains("open");
+      pop.classList.toggle("open", open);
+      if (open) renderCablesPopover();
+    }
+
+    function toggleSingleCable(id, on) {
+      window._enabledCables[id] = !!on;
+      saveCablesMask();
+    }
+
+    function setAllCables(on) {
+      SUBSEA_CABLES.forEach(c => { window._enabledCables[c.id] = !!on; });
+      renderCablesPopover();
+      saveCablesMask();
+    }
 
     function setMapStyle(style) {
       window._mapStyle = ["dark", "sat", "topo", "grid"].includes(style) ? style : "dark";
@@ -2957,9 +3049,9 @@
     }
 
     function drawSubseaAndScale(ctx, W, H, toScreen, worldPx, topBar, viewH) {
-      if (window._showCables) {
-        for (const cab of SUBSEA_CABLES) {
-          const isLand = cab.kind === "land";
+      for (const cab of SUBSEA_CABLES) {
+        if (window._enabledCables && window._enabledCables[cab.id] === false) continue;
+        const isLand = cab.kind === "land";
           const col = isLand ? "rgba(167, 139, 250, 0.58)" : "rgba(34, 211, 238, 0.62)";
           const pts = cab.coords.map(([lo, la]) => toScreen(lo, la));
           ctx.save();
@@ -2979,7 +3071,6 @@
             ctx.fillText(cab.name, mid[0] + 5, mid[1] - 4);
           }
           ctx.restore();
-        }
       }
       // Shift+Click Ruler overlay (#16)
       if (window._mapRuler.length === 2) {
