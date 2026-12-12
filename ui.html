@@ -2921,7 +2921,7 @@
           pts.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
           ctx.stroke();
           const mid = pts[1];
-          if (mid[0] > 0 && mid[0] < W && mid[1] > topBar && mid[1] < topBar + viewH) {
+          if (worldPx > W * 1.8 && mid[0] > 0 && mid[0] < W && mid[1] > topBar && mid[1] < topBar + viewH) {
             ctx.fillStyle = "rgba(34, 211, 238, 0.85)";
             ctx.font = "bold 9px monospace";
             ctx.fillText(cab.name, mid[0] + 5, mid[1] - 4);
@@ -3920,14 +3920,15 @@
         const isFocused = cam && (cam.selectedIdx === idx || cam.hoverIdx === idx);
         const hits = Number((peers[idx] && peers[idx].hits) || 1);
         if (p.isBad && hits >= 2) {
-          const hR = Math.min(34, 12 + Math.sqrt(hits) * 4.5);
-          const grad = ctx.createRadialGradient(p.x, p.y, 2, p.x, p.y, hR);
-          grad.addColorStop(0, "rgba(248, 113, 113, 0.42)");
-          grad.addColorStop(1, "rgba(248, 113, 113, 0)");
+          const hR = Math.min(28, 10 + Math.sqrt(hits) * 3.8);
           ctx.save();
-          ctx.fillStyle = grad;
+          ctx.fillStyle = "rgba(248, 113, 113, 0.12)";
           ctx.beginPath();
           ctx.arc(p.x, p.y, hR, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = "rgba(248, 113, 113, 0.18)";
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, hR * 0.55, 0, Math.PI * 2);
           ctx.fill();
           ctx.restore();
         }
@@ -4651,6 +4652,8 @@
       requestAnimationFrame(() => {
         window._mapRedrawPending = false;
         if (window._fullMapOpen) {
+          // Never overwrite _fullMapBgCache mid-drag (causes double-offset jump!)
+          if (window._fullMapCam.dragging) return;
           const stage = document.getElementById("fullMapStage");
           const fCanvas = document.getElementById("fullMapCanvas");
           if (stage && fCanvas) {
@@ -4681,10 +4684,13 @@
     }
 
     function loadTilePromise(layer, z, x, y) {
+      const style = window._mapStyle || "dark";
+      if (style === "grid") return Promise.resolve();
+      if (layer === "ref" && style !== "dark") return Promise.resolve();
       const n = 1 << z;
       if (y < 0 || y >= n) return Promise.resolve();
       const wx = ((x % n) + n) % n;
-      const key = `${layer}/${z}/${y}/${wx}`;
+      const key = `${style}/${layer}/${z}/${y}/${wx}`;
       getMapTile(layer, z, x, y);
       const entry = TILE_CACHE.get(key);
       if (!entry || entry.ready || entry.failed) return Promise.resolve();
@@ -4692,7 +4698,7 @@
         const done = () => resolve();
         entry.img.addEventListener("load", done, { once: true });
         entry.img.addEventListener("error", done, { once: true });
-        setTimeout(done, 2500);
+        setTimeout(done, 3500);
       });
     }
 
