@@ -1855,6 +1855,13 @@
           <button type="button" class="btn btn-sm" onclick="copyJpIspTicket()">Copy Ticket</button>
           <button type="button" class="btn btn-sm" onclick="copyExitLagCheat()">ExitLag</button>
         </div>
+        <div class="row" style="gap:5px; border-top:1px solid #252525; padding-top:7px;">
+          <button type="button" class="btn btn-sm" style="flex:1;" onclick="showJpIspRef()">🇯🇵 JP ISP Ref</button>
+          <button type="button" class="btn btn-sm" style="flex:1;" onclick="exportHealthHtmlReport()">📄 HTML Report</button>
+          <label style="display:flex; align-items:center; gap:4px; font-family:monospace; font-size:9.5px; color:#9ca3af; cursor:pointer;" title="Optional 24h local history logging (OFF by default)">
+            <input type="checkbox" id="opt24hLog" onchange="toggle24hLog(this.checked)" />24h Log
+          </label>
+        </div>
         <div id="spikeLogLine" class="row-sub" style="font-family:monospace; font-size:9.5px;">Loss/Jitter Spikes: none</div>
       </div>
 
@@ -1875,7 +1882,8 @@
       </div>
       <div class="section-head">
         <div class="section-title">Live Console</div>
-        <div style="display:flex; gap:4px;">
+        <div style="display:flex; gap:4px; align-items:center;">
+          <input id="consoleSearchInput" class="mini-btn" style="width:92px; text-align:left; cursor:text; color:#e5e7eb;" placeholder="Search..." oninput="renderLiveConsole(latestStatus?.recent_logs || [])" />
           <button type="button" id="cFltAll" class="mini-btn" onclick="setConsoleFilter('all')">ALL</button>
           <button type="button" id="cFltDrop" class="mini-btn" onclick="setConsoleFilter('drop')">DROP</button>
           <button type="button" id="cFltAllow" class="mini-btn" onclick="setConsoleFilter('allow')">ALLOW</button>
@@ -2264,6 +2272,23 @@
       const tier = vp.tier || "checking";
       vBar.className = "vvo-bar " + (["direct", "normal", "detour"].includes(tier) ? tier : "");
       vPing.textContent = vp.ping_ms != null ? `${vp.ping_ms}ms` : "--";
+      // Route Change Alert (#94): alert if VVO ping shifts by >= 40ms
+      if (vp.ping_ms != null && window._prevVvoPing != null && Math.abs(vp.ping_ms - window._prevVvoPing) >= 40) {
+        showToast(`⚡ Route shift detected: VVO ${window._prevVvoPing}ms -> ${vp.ping_ms}ms!`);
+      }
+      if (vp.ping_ms != null) window._prevVvoPing = vp.ping_ms;
+      // Optional 24h local history (strictly OFF by default, #91)
+      if (localStorage.getItem("pf_opt_24h_log") === "1" && vp.ping_ms != null && vp.checked_at && vp.checked_at !== window._last24hStamp) {
+        window._last24hStamp = vp.checked_at;
+        try {
+          const arr = JSON.parse(localStorage.getItem("pf_24h_samples") || "[]");
+          arr.push({ ts: Date.now(), t: vp.checked_at, vvo: vp.ping_ms, nsk: vp.nsk_ping_ms });
+          const cutoff = Date.now() - 86400000;
+          localStorage.setItem("pf_24h_samples", JSON.stringify(arr.filter(x => x.ts >= cutoff).slice(-1440)));
+        } catch (e) {}
+      }
+      const opt24 = document.getElementById("opt24hLog");
+      if (opt24) opt24.checked = localStorage.getItem("pf_opt_24h_log") === "1";
       const pbEl = document.getElementById("vvoPb");
       if (pbEl && vp.ping_ms != null && vp.ping_ms > 0) {
         const prevPb = parseInt(localStorage.getItem("pf_pb_vvo") || "9999", 10);
@@ -2763,10 +2788,12 @@
       const box = document.getElementById("liveConsoleBox");
       if (!box) return;
       const flt = window._consoleFilter || "all";
+      const q = String(document.getElementById("consoleSearchInput")?.value || "").trim().toLowerCase();
       const filtered = (logs || []).filter(l => {
         const a = String(l.action || "");
-        if (flt === "drop") return a.includes("DROP") || a.includes("DELAY");
-        if (flt === "allow") return a.includes("BYPASS");
+        if (flt === "drop" && !(a.includes("DROP") || a.includes("DELAY"))) return false;
+        if (flt === "allow" && !a.includes("BYPASS")) return false;
+        if (q && !`${l.ip} ${l.loc} ${l.port} ${l.proc} ${a}`.toLowerCase().includes(q)) return false;
         return true;
       });
       if (!filtered.length) {
@@ -3548,7 +3575,13 @@
         }
       });
 
-      meta.innerHTML = `<span style="color:${vvoCol};">● VVO</span> <span style="color:#60a5fa;">● NSK</span><br>${Math.round(minV)}-${Math.round(maxV)}ms (${history.length})`;
+      // Rolling avg 1m / 5m / 15m (#98)
+      const vvoNums = history.map(p => p.vvo).filter(v => typeof v === "number");
+      const avgLast = n => {
+        const sl = vvoNums.slice(-n);
+        return sl.length ? Math.round(sl.reduce((a, b) => a + b, 0) / sl.length) : "-";
+      };
+      meta.innerHTML = `<span style="color:${vvoCol};">● VVO</span> <span style="color:#60a5fa;">● NSK</span><br>1m:${avgLast(2)} 5m:${avgLast(6)} 15m:${avgLast(15)}`;
     }
 
     function getMapViewport(W, H, cam, posterMode) {
@@ -5427,6 +5460,52 @@
       const res = await api("POST", "/toggle", { ping_floor_ms, save: true });
       render(res.status);
       showToast(ping_floor_ms > 0 ? `Ping Floor: ${ping_floor_ms}ms` : "Ping Floor: OFF");
+    }
+
+    function toggle24hLog(on) {
+      localStorage.setItem("pf_opt_24h_log", on ? "1" : "0");
+      showToast(on ? "24h Local Log enabled (stored in browser)" : "24h Local Log disabled");
+    }
+
+    function showJpIspRef() {
+      const box = document.getElementById("diagOutput");
+      box.style.display = "block";
+      box.innerHTML =
+        `<b>🇯🇵 Japan ISP -> Vladivostok Reference (Typical Direct):</b><br>` +
+        `• <b>NURO光</b>: <span style="color:#4ade80;">18–28ms</span> (RJCN direct)<br>` +
+        `• <b>auひかり (KDDI)</b>: <span style="color:#4ade80;">22–35ms</span><br>` +
+        `• <b>NTT フレッツ / OCN</b>: <span style="color:#4ade80;">25–45ms</span> (varies by VNE)<br>` +
+        `• <b>SoftBank光</b>: <span style="color:#facc15;">30–55ms</span> (sometimes detours -> ExitLag)<br>` +
+        `• <b>Rakuten ひかり</b>: <span style="color:#facc15;">35–65ms</span><br>` +
+        `• <b>Starlink JP</b>: <span style="color:#facc15;">55–90ms</span>`;
+    }
+
+    function exportHealthHtmlReport() {
+      const st = latestStatus || {};
+      const vp = st.vvo_probe || {};
+      const bm = vp.benchmark?.nodes || {};
+      const hist24 = localStorage.getItem("pf_opt_24h_log") === "1"
+        ? JSON.parse(localStorage.getItem("pf_24h_samples") || "[]")
+        : (vp.history || []);
+      const hops = (vp.traces?.main?.hops || []).map(h =>
+        `<tr><td>${h.hop}</td><td>${h.ip}</td><td>${h.location}</td><td>${h.rtt_ms != null ? h.rtt_ms + "ms" : "*"}</td></tr>`
+      ).join("") || "<tr><td colspan='4'>No trace run in this session</td></tr>";
+      const html =
+        `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>PATHFINDER Health Report</title>` +
+        `<style>body{background:#0d0f14;color:#e5e7eb;font-family:monospace;padding:24px;max-width:860px;margin:0 auto;}h1{color:#4ade80;}table{width:100%;border-collapse:collapse;margin:12px 0;}th,td{border:1px solid #262b38;padding:6px 8px;text-align:left;}th{background:#161923;}</style>` +
+        `</head><body><h1>PATHFINDER Line Health Report</h1>` +
+        `<p>Generated: ${new Date().toISOString()} | VVO Main: ${vp.ping_ms ?? "-"}ms | VVO Alt: ${vp.compare_ping_ms ?? "-"}ms | NSK: ${vp.nsk_ping_ms ?? "-"}ms | Tier: ${vp.tier || "-"}</p>` +
+        `<p>Benchmark CQS: Main=${bm.main?.cqs ?? "-"} (${bm.main?.grade ?? "-"}) | Alt=${bm.alt?.cqs ?? "-"} (${bm.alt?.grade ?? "-"}) | NSK=${bm.nsk?.cqs ?? "-"} (${bm.nsk?.grade ?? "-"})</p>` +
+        `<p>Recorded Samples: ${hist24.length} | Loss/Jitter Spikes: ${(vp.spike_log || []).length}</p>` +
+        `<h2>Traceroute to Vladivostok (5.101.218.35)</h2><table><tr><th>#</th><th>IP</th><th>Location</th><th>RTT</th></tr>${hops}</table>` +
+        `</body></html>`;
+      const blob = new Blob([html], { type: "text/html" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = "pathfinder-health-report.html";
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast("Exported Health Report (.html)!");
     }
 
     async function copyJpIspTicket() {
