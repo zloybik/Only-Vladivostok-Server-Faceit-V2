@@ -869,6 +869,60 @@
     .party-verdict.good { border-left-color: var(--green); color: #bbf7d0; }
     .party-verdict.warn { border-left-color: var(--yellow); color: #fef08a; }
     .party-verdict.bad { border-left-color: var(--red); color: #fecaca; }
+    .bench-box {
+      display: none;
+      background: #111319;
+      border: 1px solid #2a2f3d;
+      border-radius: 6px;
+      padding: 9px 10px;
+      margin-top: -4px;
+      margin-bottom: 10px;
+    }
+    .bench-box.open { display: block; }
+    .bench-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 7px;
+      font-family: monospace;
+      font-size: 11px;
+      font-weight: 800;
+      color: #e5e7eb;
+    }
+    .bench-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      margin-bottom: 8px;
+    }
+    .bench-card {
+      background: #171a23;
+      border: 1px solid #2b3040;
+      border-radius: 5px;
+      padding: 6px 7px;
+      font-family: monospace;
+      font-size: 9.5px;
+      color: #9ca3af;
+      line-height: 1.45;
+    }
+    .bench-card-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 4px;
+      color: #fff;
+      font-weight: 800;
+      font-size: 10px;
+    }
+    .bench-grade {
+      padding: 1px 5px;
+      border-radius: 3px;
+      font-weight: 900;
+      font-size: 10px;
+    }
+    .bench-grade.S, .bench-grade.A { background: #143321; color: #4ade80; }
+    .bench-grade.B { background: #2f2411; color: #facc15; }
+    .bench-grade.C, .bench-grade.D { background: #361717; color: #f87171; }
 
     /* Region & Ping tables */
     .ping-table {
@@ -1195,6 +1249,8 @@
       </div>
       <div class="vvo-actions">
         <button type="button" id="btnTraceVvo" class="vvo-refresh" title="Run GeoIP tracert to Vladivostok" onclick="traceVvoNow()">Trace</button>
+        <button type="button" id="btnBenchVvo" class="vvo-refresh" title="Run 15-packet CQS Stress Benchmark (VVO Main/Alt + NSK)" onclick="runBenchmarkNow()">Bench</button>
+        <button type="button" class="vvo-refresh" title="Export 800x420 Share Card PNG for X / Discord" onclick="exportShareCardPng()">Card</button>
         <button type="button" class="vvo-refresh" title="Re-check VVO & NSK ping" onclick="probeVvoNow()">↻</button>
       </div>
     </div>
@@ -1202,6 +1258,18 @@
     <div id="vvoSparkWrap" class="vvo-spark-wrap">
       <canvas id="vvoSparkCanvas" class="vvo-spark-canvas" width="260" height="28"></canvas>
       <div id="vvoSparkMeta" class="vvo-spark-meta"></div>
+    </div>
+    <div id="benchBox" class="bench-box">
+      <div class="bench-head">
+        <span id="benchTitle">CQS STRESS BENCHMARK (15 pkts)</span>
+        <span id="benchTime" style="color:#888; font-weight:400;"></span>
+      </div>
+      <div id="benchGrid" class="bench-grid"></div>
+      <div class="row" style="gap:6px;">
+        <button type="button" id="btnBenchRerun" class="btn btn-sm" onclick="rerunBenchmarkNow()">Re-run (15s)</button>
+        <button type="button" class="btn btn-sm" style="flex:1; color:#86efac; border-color:#23542f;" onclick="exportShareCardPng()">Share Card PNG</button>
+        <button type="button" class="btn btn-sm" onclick="closeBenchBox()">×</button>
+      </div>
     </div>
     <div id="traceBox" class="trace-box">
       <div id="traceSummary" class="trace-summary"></div>
@@ -1891,6 +1959,7 @@
 
       // Live Ping Sparkline (VVO + NSK stability graph)
       renderVvoSparkline(vp.history || [], tier);
+      renderBenchBox(vp.benchmark || {});
       renderPartyAdvisor();
 
       // Tracert panel (session-cached Main + Alt + separate NSK)
@@ -4153,6 +4222,299 @@
       const res = await api("POST", "/update-geoip", {});
       render(res.status);
       showToast(currentLang === "ja" ? "GeoIP DB をバックグラウンドで更新中..." : "Updating GeoLite2-City.mmdb in background...");
+    }
+
+    window._benchOpen = false;
+
+    function renderBenchBox(bm) {
+      const btn = document.getElementById("btnBenchVvo");
+      if (btn) btn.textContent = bm.running ? "..." : "Bench";
+      const box = document.getElementById("benchBox");
+      if (!box || !window._benchOpen) return;
+      box.classList.add("open");
+      const titleEl = document.getElementById("benchTitle");
+      const timeEl = document.getElementById("benchTime");
+      const grid = document.getElementById("benchGrid");
+      const rerunBtn = document.getElementById("btnBenchRerun");
+      if (rerunBtn) rerunBtn.disabled = !!bm.running;
+      timeEl.textContent = bm.checked_at ? bm.checked_at : "";
+
+      if (bm.running) {
+        titleEl.textContent = currentLang === "ja"
+          ? "CQS ストレステスト計測中 (15パケット / 約15秒)..."
+          : "CQS STRESS BENCHMARK RUNNING (~15s)...";
+        grid.innerHTML = `<div class="bench-card" style="grid-column:1 / -1; text-align:center; padding:12px; color:#facc15;">Testing VVO Main (.35), VVO Alt (.160), and NSK (.199) in parallel...</div>`;
+        return;
+      }
+      titleEl.textContent = currentLang === "ja"
+        ? "CQS ストレステスト結果 (15パケット)"
+        : "CQS STRESS BENCHMARK (15 pkts)";
+      const nodes = bm.nodes || {};
+      const defs = [
+        { key: "main", label: "VVO Main" },
+        { key: "alt",  label: "VVO Alt" },
+        { key: "nsk",  label: "NSK" }
+      ];
+      grid.innerHTML = defs.map(d => {
+        const n = nodes[d.key];
+        if (!n) {
+          return `<div class="bench-card"><div class="bench-card-top"><span>${d.label}</span><span>--</span></div><div>No data</div></div>`;
+        }
+        return `
+          <div class="bench-card">
+            <div class="bench-card-top">
+              <span>${d.label}</span>
+              <span class="bench-grade ${n.grade || "D"}">${n.grade || "D"} ${n.cqs ?? 0}</span>
+            </div>
+            <div>Avg: <b style="color:#fff;">${n.avg_ms != null ? n.avg_ms + "ms" : "--"}</b></div>
+            <div>Min/P95: ${n.min_ms ?? "-"}/${n.p95_ms ?? "-"}</div>
+            <div>Max: ${n.max_ms ?? "-"}ms</div>
+            <div>Jit/Loss: ±${n.jitter_ms ?? "-"} / <b style="color:${(n.loss_pct || 0) > 0 ? "#f87171" : "#4ade80"};">${n.loss_pct ?? 0}%</b></div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    async function rerunBenchmarkNow() {
+      window._benchOpen = true;
+      document.getElementById("benchBox").classList.add("open");
+      try {
+        const res = await api("POST", "/benchmark-vvo", {});
+        render(res.status);
+        showToast(currentLang === "ja" ? "15秒 CQS ストレステストを開始..." : "Running 15s CQS Stress Benchmark...");
+      } catch (e) {
+        showToast("Benchmark error: " + e.message);
+      }
+    }
+
+    async function runBenchmarkNow() {
+      const box = document.getElementById("benchBox");
+      const bm = latestStatus?.vvo_probe?.benchmark || {};
+      if (window._benchOpen) {
+        window._benchOpen = false;
+        box.classList.remove("open");
+        return;
+      }
+      window._benchOpen = true;
+      const hasRes = bm.nodes && Object.keys(bm.nodes).length > 0;
+      if (hasRes || bm.running) {
+        box.classList.add("open");
+        renderBenchBox(bm);
+        return;
+      }
+      await rerunBenchmarkNow();
+    }
+
+    function closeBenchBox() {
+      window._benchOpen = false;
+      document.getElementById("benchBox").classList.remove("open");
+    }
+
+    function exportShareCardPng() {
+      const st = latestStatus || {};
+      const vp = st.vvo_probe || {};
+      const bm = vp.benchmark || {};
+      const nodes = bm.nodes || {};
+      const W = 800, H = 420;
+      const off = document.createElement("canvas");
+      off.width = W; off.height = H;
+      const ctx = off.getContext("2d");
+
+      const tier = vp.tier || "normal";
+      const accent = tier === "direct" ? "#4ade80" : (tier === "normal" ? "#facc15" : "#f87171");
+
+      // Background + subtle cyber grid
+      ctx.fillStyle = "#0a0c12";
+      ctx.fillRect(0, 0, W, H);
+      ctx.strokeStyle = "rgba(255,255,255,0.035)";
+      ctx.lineWidth = 1;
+      for (let x = 0; x <= W; x += 40) {
+        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+      }
+      for (let y = 0; y <= H; y += 40) {
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+      }
+
+      // Top accent bar
+      ctx.fillStyle = accent;
+      ctx.fillRect(0, 0, W, 4);
+
+      // Header
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "900 22px 'Segoe UI', sans-serif";
+      ctx.fillText("PATHFINDER v2 // CONNECTION QUALITY CARD", 28, 42);
+      ctx.fillStyle = "#9ca3af";
+      ctx.font = "bold 12px monospace";
+      const tierLabel = tier === "direct" ? "DIRECT SUBSEA CABLE" : (tier === "normal" ? "STANDARD ROUTE" : "DETOUR ROUTE (EXITLAG RECOMMENDED)");
+      ctx.fillText(`ROUTE STATUS: ${tierLabel}   |   MODE: ${(st.ban_mode || "drop").toUpperCase()}   |   STRICT: ${st.strict_whitelist ? "ON" : "OFF"}`, 28, 64);
+
+      // CQS Badge (top-right)
+      const refNode = nodes.alt || nodes.main;
+      let cqs = refNode ? refNode.cqs : null;
+      let grade = refNode ? refNode.grade : null;
+      if (cqs == null && vp.ping_ms != null) {
+        const sc = 100 - Math.max(0, (vp.ping_ms - 20) * 0.52) - ((vp.jitter_ms || 0) * 1.6) - ((vp.loss_pct || 0) * 7.5);
+        cqs = Math.max(0, Math.min(100, Math.round(sc)));
+        grade = cqs >= 85 ? "S" : (cqs >= 70 ? "A" : (cqs >= 50 ? "B" : (cqs >= 30 ? "C" : "D")));
+      }
+      if (cqs != null) {
+        const gCol = cqs >= 70 ? "#4ade80" : (cqs >= 50 ? "#facc15" : "#f87171");
+        ctx.fillStyle = "rgba(18, 22, 32, 0.95)";
+        ctx.strokeStyle = gCol;
+        ctx.lineWidth = 1.8;
+        ctx.fillRect(W - 166, 20, 138, 48);
+        ctx.strokeRect(W - 166, 20, 138, 48);
+        ctx.fillStyle = gCol;
+        ctx.font = "900 22px monospace";
+        ctx.fillText(`${grade}  ${cqs}`, W - 150, 47);
+        ctx.fillStyle = "#9ca3af";
+        ctx.font = "bold 10px monospace";
+        ctx.fillText("CQS SCORE / 100", W - 150, 62);
+      }
+
+      // 3 Server Metric Cards
+      const cards = [
+        {
+          title: "VLADIVOSTOK MAIN",
+          sub: "FACEIT Probe (.35)",
+          ping: nodes.main?.avg_ms ?? vp.ping_ms,
+          jit: nodes.main?.jitter_ms ?? vp.jitter_ms,
+          loss: nodes.main?.loss_pct ?? vp.loss_pct,
+          p95: nodes.main?.p95_ms ?? null,
+          col: accent
+        },
+        {
+          title: "VLADIVOSTOK ALT",
+          sub: "In-Game Match (.160)",
+          ping: nodes.alt?.avg_ms ?? vp.compare_ping_ms,
+          jit: nodes.alt?.jitter_ms ?? vp.compare_jitter_ms,
+          loss: nodes.alt?.loss_pct ?? vp.compare_loss_pct,
+          p95: nodes.alt?.p95_ms ?? null,
+          col: "#4ade80"
+        },
+        {
+          title: "NOVOSIBIRSK",
+          sub: "Siberia Node (.199)",
+          ping: nodes.nsk?.avg_ms ?? vp.nsk_ping_ms,
+          jit: nodes.nsk?.jitter_ms ?? vp.nsk_jitter_ms,
+          loss: nodes.nsk?.loss_pct ?? vp.nsk_loss_pct,
+          p95: nodes.nsk?.p95_ms ?? null,
+          col: "#60a5fa"
+        }
+      ];
+
+      cards.forEach((c, i) => {
+        const cx = 28 + i * 252;
+        const cy = 88;
+        const cw = 236, ch = 128;
+        ctx.fillStyle = "#12151f";
+        ctx.strokeStyle = "#262b3a";
+        ctx.lineWidth = 1.2;
+        ctx.fillRect(cx, cy, cw, ch);
+        ctx.strokeRect(cx, cy, cw, ch);
+        ctx.fillStyle = c.col;
+        ctx.fillRect(cx, cy, cw, 3);
+
+        ctx.fillStyle = "#e5e7eb";
+        ctx.font = "800 12px monospace";
+        ctx.fillText(c.title, cx + 14, cy + 24);
+        ctx.fillStyle = "#6b7280";
+        ctx.font = "10.5px monospace";
+        ctx.fillText(c.sub, cx + 14, cy + 40);
+
+        ctx.fillStyle = c.ping != null ? c.col : "#666";
+        ctx.font = "900 34px monospace";
+        ctx.fillText(c.ping != null ? `${c.ping}ms` : "--", cx + 14, cy + 84);
+
+        ctx.fillStyle = "#9ca3af";
+        ctx.font = "bold 11px monospace";
+        const meta1 = `Jitter: ±${c.jit ?? 0}ms   Loss: ${c.loss ?? 0}%`;
+        ctx.fillText(meta1, cx + 14, cy + 106);
+        if (c.p95 != null) {
+          ctx.fillStyle = "#6b7280";
+          ctx.fillText(`P95: ${c.p95}ms (15-pkt bench)`, cx + 14, cy + 120);
+        }
+      });
+
+      // Stability Graph Panel
+      const gx = 28, gy = 234, gw = W - 56, gh = 118;
+      ctx.fillStyle = "#0e1118";
+      ctx.strokeStyle = "#232836";
+      ctx.fillRect(gx, gy, gw, gh);
+      ctx.strokeRect(gx, gy, gw, gh);
+
+      const benchSamples = (nodes.alt?.samples && nodes.alt.samples.length >= 3)
+        ? nodes.alt.samples
+        : ((nodes.main?.samples && nodes.main.samples.length >= 3) ? nodes.main.samples : null);
+      const hist = (vp.history || []).map(h => h.vvo).filter(v => typeof v === "number");
+      const series = benchSamples || hist;
+
+      ctx.fillStyle = "#9ca3af";
+      ctx.font = "bold 11px monospace";
+      ctx.fillText(
+        benchSamples ? "VVO STABILITY GRAPH (15-PACKET BENCHMARK)" : "VVO LIVE PING HISTORY",
+        gx + 14, gy + 20
+      );
+
+      if (series.length >= 2) {
+        const minV = Math.max(0, Math.min(...series) - 8);
+        const maxV = Math.max(minV + 16, Math.max(...series) + 8);
+        const px0 = gx + 14, py0 = gy + 32, pw = gw - 28, ph = gh - 44;
+        const pts = series.map((v, idx) => [
+          px0 + (idx / (series.length - 1)) * pw,
+          py0 + ph - ((v - minV) / (maxV - minV)) * ph
+        ]);
+        // Area fill
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(pts[0][0], py0 + ph);
+        pts.forEach(([x, y]) => ctx.lineTo(x, y));
+        ctx.lineTo(pts[pts.length - 1][0], py0 + ph);
+        ctx.closePath();
+        const grad = ctx.createLinearGradient(0, py0, 0, py0 + ph);
+        grad.addColorStop(0, tier === "direct" ? "rgba(74,222,128,0.28)" : (tier === "normal" ? "rgba(250,204,21,0.25)" : "rgba(248,113,113,0.25)"));
+        grad.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = grad;
+        ctx.fill();
+
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        pts.forEach(([x, y], idx) => (idx === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
+        ctx.stroke();
+
+        pts.forEach(([x, y]) => {
+          ctx.fillStyle = "#ffffff";
+          ctx.beginPath(); ctx.arc(x, y, 2.4, 0, Math.PI * 2); ctx.fill();
+        });
+        ctx.restore();
+      } else {
+        ctx.fillStyle = "#555";
+        ctx.font = "12px monospace";
+        ctx.fillText("Run 'Bench' (15s) to populate full stability curve.", gx + 14, gy + 68);
+      }
+
+      // Footer
+      ctx.fillStyle = "#0d0f16";
+      ctx.fillRect(0, H - 48, W, 48);
+      ctx.strokeStyle = "#232836";
+      ctx.beginPath(); ctx.moveTo(0, H - 48); ctx.lineTo(W, H - 48); ctx.stroke();
+      ctx.fillStyle = "#4ade80";
+      ctx.font = "bold 12px monospace";
+      ctx.fillText("ONLY VLADIVOSTOK / NOVOSIBIRSK  •  WinDivert GeoIP Relay", 28, H - 20);
+      ctx.fillStyle = "#9ca3af";
+      ctx.font = "11.5px monospace";
+      const urlTxt = "github.com/zloybik/Only-Vladivostok-Server-Faceit-V2";
+      const uw = ctx.measureText(urlTxt).width;
+      ctx.fillText(urlTxt, W - uw - 28, H - 20);
+
+      const a = document.createElement("a");
+      a.href = off.toDataURL("image/png");
+      a.download = "pathfinder-cqs-card.png";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      showToast(currentLang === "ja" ? "Share Card PNG を保存しました！" : "Saved Share Card PNG!");
     }
 
     async function probeVvoNow() {

@@ -2464,6 +2464,11 @@ class VladivostokProbe:
             "checked_at": "",
             "user_geo": None,
             "history": [],
+            "benchmark": {
+                "running": False,
+                "checked_at": "",
+                "nodes": {},
+            },
             "trace_running": False,
             "traces": {
                 "main": self._empty_trace(self.target_ip),
@@ -2772,6 +2777,127 @@ class VladivostokProbe:
 
     def _run_ping_once(self, ip_target: str) -> Optional[int]:
         return self._run_ping_stats(ip_target, count=2)["ping_ms"]
+
+    def trigger_benchmark(self) -> None:
+        with self._lock:
+            if self._state["benchmark"].get("running"):
+                return
+            self._state["benchmark"] = {
+                "running": True,
+                "checked_at": "",
+                "nodes": {},
+            }
+        threading.Thread(
+            target=self._benchmark_worker, name="vvo-benchmark", daemon=True
+        ).start()
+
+    def _run_benchmark_node(self, ip_target: str, count: int = 15) -> Dict[str, Any]:
+        empty: Dict[str, Any] = {
+            "ip": ip_target,
+            "min_ms": None,
+            "avg_ms": None,
+            "p95_ms": None,
+            "max_ms": None,
+            "jitter_ms": None,
+            "loss_pct": 100,
+            "cqs": 0,
+            "grade": "D",
+            "samples": [],
+        }
+        if os.name != "nt" or not ip_target:
+            return empty
+        n_pkts = max(5, int(count))
+        try:
+            creation_flags = 0x08000000  # CREATE_NO_WINDOW
+            proc = subprocess.run(
+                ["ping", "-n", str(n_pkts), "-w", "1000", ip_target],
+                capture_output=True,
+                timeout=max(20.0, n_pkts * 1.5 + 4.0),
+                creationflags=creation_flags,
+            )
+            text = proc.stdout.decode("utf-8", errors="ignore")
+            samples: List[int] = []
+            for line in text.splitlines():
+                if ip_target not in line:
+                    continue
+                if "<1ms" in line.lower():
+                    samples.append(1)
+                    continue
+                m = re.search(r"[=<]\s*(\d+)\s*ms", line, re.IGNORECASE)
+                if m:
+                    samples.append(int(m.group(1)))
+            received = min(n_pkts, len(samples))
+            loss_pct = int(round(((n_pkts - received) / n_pkts) * 100))
+            if not samples:
+                return empty
+            ordered = sorted(samples)
+            min_ms = ordered[0]
+            max_ms = ordered[-1]
+            avg_ms = int(round(sum(samples) / len(samples)))
+            p95_idx = min(len(ordered) - 1, int(round(0.95 * (len(ordered) - 1))))
+            p95_ms = ordered[p95_idx]
+            if len(samples) >= 2:
+                diffs = [abs(samples[i] - samples[i - 1]) for i in range(1, len(samples))]
+                jitter_ms = round(sum(diffs) / len(diffs), 1)
+            else:
+                jitter_ms = 0.0
+            # FACEIT-like Connection Quality Score (0-100)
+            score = 100.0 - max(0.0, (avg_ms - 20.0) * 0.52) - (jitter_ms * 1.6) - (loss_pct * 7.5)
+            cqs = int(max(0, min(100, round(score))))
+            if cqs >= 85:
+                grade = "S"
+            elif cqs >= 70:
+                grade = "A"
+            elif cqs >= 50:
+                grade = "B"
+            elif cqs >= 30:
+                grade = "C"
+            else:
+                grade = "D"
+            return {
+                "ip": ip_target,
+                "min_ms": min_ms,
+                "avg_ms": avg_ms,
+                "p95_ms": p95_ms,
+                "max_ms": max_ms,
+                "jitter_ms": jitter_ms,
+                "loss_pct": loss_pct,
+                "cqs": cqs,
+                "grade": grade,
+                "samples": samples,
+            }
+        except Exception:
+            return empty
+
+    def _benchmark_worker(self) -> None:
+        targets: List[Tuple[str, str]] = []
+        if self.target_ip:
+            targets.append(("main", self.target_ip))
+        if self.compare_ip:
+            targets.append(("alt", self.compare_ip))
+        if self.nsk_ip:
+            targets.append(("nsk", self.nsk_ip))
+
+        results: Dict[str, Dict[str, Any]] = {}
+
+        def _run_one(key: str, ip_str: str) -> None:
+            results[key] = self._run_benchmark_node(ip_str, count=15)
+
+        workers = [
+            threading.Thread(target=_run_one, args=(k, ip), daemon=True)
+            for k, ip in targets
+        ]
+        for w in workers:
+            w.start()
+        for w in workers:
+            w.join(timeout=30.0)
+
+        with self._lock:
+            self._state["benchmark"] = {
+                "running": False,
+                "checked_at": time.strftime("%H:%M:%S"),
+                "nodes": results,
+            }
 
     def _fetch_user_geo(self) -> None:
         if requests is None:
@@ -3122,6 +3248,12 @@ def make_control_handler(
                 elif path == "/trace-vvo":
                     which = str(payload.get("target", "both")).strip().lower()
                     vvo_probe.trigger_trace(which=which)
+                    self._send_json(
+                        200,
+                        {"ok": True, "status": self._full_status(engine.status_snapshot())},
+                    )
+                elif path == "/benchmark-vvo":
+                    vvo_probe.trigger_benchmark()
                     self._send_json(
                         200,
                         {"ok": True, "status": self._full_status(engine.status_snapshot())},
