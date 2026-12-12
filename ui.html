@@ -1230,6 +1230,36 @@
       z-index: 99;
     }
     .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+    body[data-theme="faceit"] { --green: #ff6b2b; }
+    body[data-theme="faceit"] .header { border-bottom-color: #ff5500; }
+    body[data-theme="cyan"] { --green: #22d3ee; }
+    body[data-theme="cyan"] .header { border-bottom-color: #0891b2; }
+    body[data-theme="sakura"] { --green: #f472b6; }
+    body[data-theme="sakura"] .header { border-bottom-color: #db2777; }
+    body.mini-hud .app-shell { max-width: 300px; }
+    body.mini-hud .nav-tabs,
+    body.mini-hud .tab-pane,
+    body.mini-hud .footer,
+    body.mini-hud #vvoSparkWrap { display: none !important; }
+    .live-console {
+      background: #0b0d12;
+      border: 1px solid #242834;
+      border-radius: 5px;
+      padding: 6px 8px;
+      max-height: 170px;
+      overflow-y: auto;
+      font-family: monospace;
+      font-size: 9.5px;
+      line-height: 1.5;
+      color: #cbd5e1;
+    }
+    .faq-item {
+      border-top: 1px solid #252525;
+      padding-top: 6px;
+      margin-top: 6px;
+    }
+    .faq-q { color: #fff; font-weight: 700; cursor: pointer; font-size: 10.5px; }
+    .faq-a { color: #9ca3af; font-size: 10px; margin-top: 3px; line-height: 1.45; }
   </style>
 </head>
 <body>
@@ -1244,8 +1274,10 @@
         </div>
       </div>
       <div class="header-controls">
-        <button type="button" class="mini-btn" style="color:#4ade80; border-color:#23542f; padding:4px 8px; font-size:10px;" title="Open Live FACEIT & Route Radar Map" onclick="openFullMap('live')">⛶ Radar</button>
-        <button type="button" id="helpBtn" class="help-btn" title="About / How it works" onclick="toggleAbout()">?</button>
+        <button type="button" class="mini-btn" style="color:#4ade80; border-color:#23542f; padding:4px 8px; font-size:10px;" title="Open Live FACEIT & Route Radar Map (Key: R)" onclick="openFullMap('live')">⛶ Radar</button>
+        <button type="button" class="mini-btn" title="Switch UI Theme (Dark / FACEIT / Cyan / Sakura)" onclick="cycleUiTheme()">🎨</button>
+        <button type="button" id="btnMiniHud" class="mini-btn" title="Toggle Compact Mini-HUD Mode" onclick="toggleMiniHud()">Mini</button>
+        <button type="button" id="helpBtn" class="help-btn" title="About / FAQ / Setup Wizard" onclick="toggleAbout()">?</button>
         <div class="lang-switch">
           <button type="button" class="lang-btn active" data-lang="ja" onclick="setLang('ja')">JA</button>
           <button type="button" class="lang-btn" data-lang="en" onclick="setLang('en')">EN</button>
@@ -1259,6 +1291,22 @@
       <p id="tAboutDesc"></p>
       <ul id="tAboutSteps"></ul>
       <div id="tAboutSafe" class="about-safe"></div>
+      <div class="faq-item">
+        <div class="faq-q">Q: Why didn't my FACEIT pings update immediately?</div>
+        <div class="faq-a">FACEIT Anti-Cheat measures pings on startup/intervals and uses a rolling CQS window. Restart FACEIT AC once and wait 5–10 minutes until the top bar shows SYNC: READY.</div>
+      </div>
+      <div class="faq-item">
+        <div class="faq-q">Q: Why is Vladivostok ~200ms?</div>
+        <div class="faq-a">Your ISP is detouring traffic overseas (EU/US/SG). Click Trace to inspect hops, route FACEIT via ExitLag (RU Khabarovsk), or use the ISP Ticket generator in Live tab.</div>
+      </div>
+      <div class="faq-item">
+        <div class="faq-q">Q: Shortcuts &amp; Quick Setup</div>
+        <div class="faq-a">Keys: [R] Radar, [T] Trace, [B] Benchmark, [P] Privacy Mode, [Space] Refresh.</div>
+      </div>
+      <div style="margin-top:8px; display:flex; gap:6px;">
+        <button type="button" class="btn btn-sm" style="flex:1; color:#86efac; border-color:#23542f;" onclick="applyQuickProfile('vdk'); toggleAbout();">1-Click Setup: VDK Only</button>
+        <button type="button" class="btn btn-sm" style="flex:1;" onclick="applyQuickProfile('both'); toggleAbout();">1-Click Setup: VDK + NSK</button>
+      </div>
     </div>
 
     <!-- Update banner (shown only when a newer GitHub Release exists) -->
@@ -1292,7 +1340,7 @@
     <div id="vvoBar" class="vvo-bar">
       <div class="vvo-left">
         <div class="vvo-pings">
-          <span><span id="vvoLabel" style="color:#888; font-weight:700;">VVO</span> <span id="vvoPing" class="vvo-ping">...</span> <span id="vvoJl" class="vvo-jl"></span></span>
+          <span><span id="vvoLabel" style="color:#888; font-weight:700;">VVO</span> <span id="vvoPing" class="vvo-ping">...</span> <span id="vvoJl" class="vvo-jl"></span> <span id="vvoPb" style="color:#facc15; font-size:9px; font-family:monospace;"></span></span>
           <span class="vvo-sep">|</span>
           <span><span style="color:#888; font-weight:700;">NSK</span> <span id="nskPing" class="vvo-ping">...</span> <span id="nskJl" class="vvo-jl"></span></span>
         </div>
@@ -1483,7 +1531,9 @@
             <span class="row-sub" style="white-space:nowrap;">NSK</span>
             <input id="partyFriendNsk" type="number" min="1" max="500" class="num-input" style="width:64px;" value="92" oninput="renderPartyAdvisor()" />
             <span class="row-sub" style="font-size:9px; color:#777;">ms (ISP)</span>
+            <button type="button" class="mini-btn" title="Add friend to multi-player party (max 4)" onclick="addPartyFriend()">+ Add</button>
           </div>
+          <div id="partyExtraList" class="chip-list"></div>
           <div class="party-grid">
             <div class="party-cell" id="partyVvoCell"></div>
             <div class="party-cell" id="partyNskCell"></div>
@@ -1755,6 +1805,15 @@
           </tbody>
         </table>
       </div>
+      <div class="section-head">
+        <div class="section-title">Live Console</div>
+        <div style="display:flex; gap:4px;">
+          <button type="button" id="cFltAll" class="mini-btn" onclick="setConsoleFilter('all')">ALL</button>
+          <button type="button" id="cFltDrop" class="mini-btn" onclick="setConsoleFilter('drop')">DROP</button>
+          <button type="button" id="cFltAllow" class="mini-btn" onclick="setConsoleFilter('allow')">ALLOW</button>
+        </div>
+      </div>
+      <div id="liveConsoleBox" class="live-console">Waiting for packet events...</div>
       <button type="button" class="btn" id="tBtnRefresh" onclick="refreshStatus()">更新</button>
     </div>
 
@@ -1767,6 +1826,7 @@
         <button type="button" id="btnCopyDebug" class="mini-btn" title="Copy diagnostic report for bug reports" onclick="copyDebugInfo()">Debug</button>
       </div>
       <a id="footerRepo" href="https://github.com/zloybik/Only-Vladivostok-Server-Faceit-V2" target="_blank" rel="noopener">v2.0.4-beta | GitHub</a>
+      <span id="footerUptime" style="color:#666;"></span>
     </div>
   </div>
 
@@ -2131,6 +2191,13 @@
       const tier = vp.tier || "checking";
       vBar.className = "vvo-bar " + (["direct", "normal", "detour"].includes(tier) ? tier : "");
       vPing.textContent = vp.ping_ms != null ? `${vp.ping_ms}ms` : "--";
+      const pbEl = document.getElementById("vvoPb");
+      if (pbEl && vp.ping_ms != null && vp.ping_ms > 0) {
+        const prevPb = parseInt(localStorage.getItem("pf_pb_vvo") || "9999", 10);
+        const best = Math.min(prevPb, vp.ping_ms);
+        if (best < prevPb) localStorage.setItem("pf_pb_vvo", String(best));
+        pbEl.textContent = best < 9999 ? `PB:${best}` : "";
+      }
       if (vp.jitter_ms != null || vp.loss_pct != null) {
         const jStr = vp.jitter_ms != null ? `±${vp.jitter_ms}` : "";
         const lStr = vp.loss_pct != null ? `${vp.loss_pct}%` : "";
@@ -2583,6 +2650,82 @@
         repoEl.href = upd.repo_url;
         repoEl.textContent = `v${upd.current_version || "2.0.0"} | GitHub`;
       }
+      const upEl = document.getElementById("footerUptime");
+      if (upEl && st.uptime_sec != null) {
+        const mins = Math.floor(st.uptime_sec / 60);
+        const hh = Math.floor(mins / 60);
+        const mm = mins % 60;
+        upEl.textContent = hh > 0 ? `Up ${hh}h${mm}m` : `Up ${mm}m`;
+      }
+      renderLiveConsole(st.recent_logs || []);
+    }
+
+    window._consoleFilter = "all";
+    function setConsoleFilter(f) {
+      window._consoleFilter = f;
+      renderLiveConsole(latestStatus?.recent_logs || []);
+    }
+
+    function renderLiveConsole(logs) {
+      const box = document.getElementById("liveConsoleBox");
+      if (!box) return;
+      const flt = window._consoleFilter || "all";
+      const filtered = (logs || []).filter(l => {
+        const a = String(l.action || "");
+        if (flt === "drop") return a.includes("DROP") || a.includes("DELAY");
+        if (flt === "allow") return a.includes("BYPASS");
+        return true;
+      });
+      if (!filtered.length) {
+        box.textContent = "No matching log events yet...";
+        return;
+      }
+      box.innerHTML = filtered.slice(0, 40).map(l => {
+        const a = String(l.action || "");
+        const col = a.includes("DROP") ? "#f87171" : (a.includes("BYPASS") ? "#4ade80" : (a.includes("DELAY") ? "#facc15" : "#9ca3af"));
+        return `<div><span style="color:#666;">${l.t}</span> ${l.ip} <span style="color:#9ca3af;">${l.loc}</span> <b style="color:${col};">${l.action}</b></div>`;
+      }).join("");
+    }
+
+    const UI_THEMES = ["dark", "faceit", "cyan", "sakura"];
+    function applyUiTheme(theme) {
+      const t = UI_THEMES.includes(theme) ? theme : "dark";
+      document.body.dataset.theme = t;
+      localStorage.setItem("pf_ui_theme", t);
+    }
+    function cycleUiTheme() {
+      const cur = document.body.dataset.theme || "dark";
+      const next = UI_THEMES[(UI_THEMES.indexOf(cur) + 1) % UI_THEMES.length];
+      applyUiTheme(next);
+      showToast(`Theme: ${next.toUpperCase()}`);
+    }
+    function toggleMiniHud() {
+      const on = document.body.classList.toggle("mini-hud");
+      const btn = document.getElementById("btnMiniHud");
+      if (btn) btn.textContent = on ? "Full" : "Mini";
+    }
+    applyUiTheme(localStorage.getItem("pf_ui_theme") || "dark");
+
+    // Global UI keyboard shortcuts (#40)
+    window.addEventListener("keydown", (e) => {
+      const tag = (document.activeElement && document.activeElement.tagName) || "";
+      if (["INPUT", "TEXTAREA", "SELECT"].includes(tag)) return;
+      if (e.ctrlKey || e.altKey || e.metaKey) return;
+      const k = e.key.toLowerCase();
+      if (k === "r") openFullMap("live");
+      else if (k === "t") traceVvoNow();
+      else if (k === "b") runBenchmarkNow();
+      else if (k === "p") togglePrivacyMode();
+      else if (k === " ") { e.preventDefault(); refreshStatus(); showToast("Refreshed"); }
+    });
+
+    // First-time setup hint (#51)
+    if (!localStorage.getItem("pf_seen_wizard")) {
+      localStorage.setItem("pf_seen_wizard", "1");
+      setTimeout(() => {
+        const box = document.getElementById("aboutBox");
+        if (box && !box.classList.contains("open")) toggleAbout();
+      }, 600);
     }
 
     async function refreshStatus() {
@@ -5366,16 +5509,48 @@
       if (isOpen) renderPartyAdvisor();
     }
 
+    window._partyFriends = [];
+
+    function addPartyFriend() {
+      if (window._partyFriends.length >= 4) {
+        showToast("Max 4 friends in 5-stack party");
+        return;
+      }
+      const sel = document.getElementById("partyFriendCity");
+      const preset = PARTY_PRESETS[sel?.value] || PARTY_PRESETS.tokyo;
+      const vvo = Math.max(1, parseInt(document.getElementById("partyFriendVvo")?.value || preset.vvo, 10) || preset.vvo);
+      const nsk = Math.max(1, parseInt(document.getElementById("partyFriendNsk")?.value || preset.nsk, 10) || preset.nsk);
+      window._partyFriends.push({ name: preset.name, vvo, nsk });
+      renderPartyAdvisor();
+    }
+
+    function removePartyFriend(idx) {
+      window._partyFriends.splice(idx, 1);
+      renderPartyAdvisor();
+    }
+
     function renderPartyAdvisor() {
       const sel = document.getElementById("partyFriendCity");
       if (!sel) return;
       const preset = PARTY_PRESETS[sel.value] || PARTY_PRESETS.tokyo;
       const inV = document.getElementById("partyFriendVvo");
       const inN = document.getElementById("partyFriendNsk");
-      const f = {
+      const curF = {
         name: preset.name,
         vvo: Math.max(1, parseInt(inV?.value || preset.vvo, 10) || preset.vvo),
         nsk: Math.max(1, parseInt(inN?.value || preset.nsk, 10) || preset.nsk)
+      };
+      const extraEl = document.getElementById("partyExtraList");
+      if (extraEl) {
+        extraEl.innerHTML = window._partyFriends.map((fr, i) =>
+          `<span class="chip">${fr.name} (${fr.vvo}/${fr.nsk}ms)<button type="button" onclick="removePartyFriend(${i})">&times;</button></span>`
+        ).join("");
+      }
+      const allFriends = window._partyFriends.length ? window._partyFriends : [curF];
+      const f = {
+        name: allFriends.length > 1 ? `${allFriends.length} friends` : allFriends[0].name,
+        vvo: Math.max(...allFriends.map(x => x.vvo)),
+        nsk: Math.max(...allFriends.map(x => x.nsk))
       };
       const vp = latestStatus?.vvo_probe || {};
       const myVvo = vp.compare_ping_ms != null ? vp.compare_ping_ms : vp.ping_ms;

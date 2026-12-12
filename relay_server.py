@@ -2034,6 +2034,8 @@ class WinDivertInterceptor:
         self._packets_bypassed_process = 0
         self._last_ac_wave_ts: float = 0.0
         self._ac_wave_count: int = 0
+        self._started_ts: float = time.monotonic()
+        self._recent_logs: List[Dict[str, Any]] = []
 
         self.delay_queue = PacketDelayQueue(
             send_fn=self._safe_send, max_held_packets=self.max_held_packets
@@ -2156,6 +2158,20 @@ class WinDivertInterceptor:
             act_color = Ansi.DIM
 
         ts = time.strftime("%H:%M:%S")
+        with self._seen_lock:
+            self._recent_logs.insert(
+                0,
+                {
+                    "t": ts,
+                    "ip": ip_str,
+                    "proto": proto,
+                    "port": port,
+                    "proc": proc_label,
+                    "loc": geo.display(),
+                    "action": action,
+                },
+            )
+            del self._recent_logs[80:]
         print(
             f"{Ansi.DIM}{ts}{Ansi.RESET} "
             f"{Ansi.WHITE}{ip_str:<15}{Ansi.RESET} "
@@ -2215,6 +2231,8 @@ class WinDivertInterceptor:
                 "packets_delayed": self._packets_delayed,
                 "packets_dropped": self._packets_dropped,
                 "packets_bypassed_process": self._packets_bypassed_process,
+                "uptime_sec": int(max(0.0, now - self._started_ts)),
+                "recent_logs": list(self._recent_logs[:50]),
                 "ac_status": {
                     "detected": wave_count > 0,
                     "wave_count": wave_count,
