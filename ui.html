@@ -1300,18 +1300,47 @@
         <div id="partyBody" class="party-body">
           <div class="row">
             <span class="row-sub" id="tPartyFriendLbl" style="white-space:nowrap;">フレンド地域</span>
-            <select id="partyFriendCity" class="select-input" style="flex:1;" onchange="renderPartyAdvisor()">
-              <option value="tokyo">Tokyo / Osaka (JP)</option>
-              <option value="sapporo">Sapporo (JP)</option>
-              <option value="seoul">Seoul (KR)</option>
-              <option value="vvo">Vladivostok (RU)</option>
-              <option value="khv">Khabarovsk (RU)</option>
-              <option value="nsk">Novosibirsk (RU)</option>
-              <option value="ekb">Yekaterinburg (RU)</option>
-              <option value="mow">Moscow (RU)</option>
-              <option value="ala">Almaty / Astana (KZ)</option>
-              <option value="eu">Europe (DE / SE)</option>
+            <select id="partyFriendCity" class="select-input" style="flex:1;" onchange="onPartyCityChange()">
+              <optgroup label="Japan / East Asia">
+                <option value="tokyo">Tokyo (JP)</option>
+                <option value="osaka">Osaka / Nagoya (JP)</option>
+                <option value="sapporo">Sapporo / Hokkaido (JP)</option>
+                <option value="sendai">Sendai / Tohoku (JP)</option>
+                <option value="fukuoka">Fukuoka / Kyushu (JP)</option>
+                <option value="okinawa">Okinawa (JP)</option>
+                <option value="seoul">Seoul / Busan (KR)</option>
+                <option value="taipei">Taipei (TW)</option>
+                <option value="hk">Hong Kong (HK)</option>
+                <option value="sg">Singapore (SG)</option>
+              </optgroup>
+              <optgroup label="Far East / Siberia / Russia">
+                <option value="vvo">Vladivostok (RU)</option>
+                <option value="khv">Khabarovsk (RU)</option>
+                <option value="sakhalin">Yuzhno-Sakhalinsk (RU)</option>
+                <option value="irkutsk">Irkutsk (RU)</option>
+                <option value="kja">Krasnoyarsk (RU)</option>
+                <option value="nsk">Novosibirsk (RU)</option>
+                <option value="ekb">Yekaterinburg (RU)</option>
+                <option value="mow">Moscow (RU)</option>
+                <option value="spb">Saint Petersburg (RU)</option>
+              </optgroup>
+              <optgroup label="CIS / Caucasus / Europe">
+                <option value="ala">Almaty (KZ)</option>
+                <option value="nqz">Astana (KZ)</option>
+                <option value="baku">Baku (AZ)</option>
+                <option value="tbs">Tbilisi (GE)</option>
+                <option value="fra">Frankfurt (DE)</option>
+                <option value="sto">Stockholm (SE)</option>
+                <option value="lon">London (UK)</option>
+              </optgroup>
             </select>
+          </div>
+          <div class="row" style="gap:6px;">
+            <span class="row-sub" style="white-space:nowrap;">Friend VVO</span>
+            <input id="partyFriendVvo" type="number" min="1" max="500" class="num-input" style="width:64px;" value="26" oninput="renderPartyAdvisor()" />
+            <span class="row-sub" style="white-space:nowrap;">NSK</span>
+            <input id="partyFriendNsk" type="number" min="1" max="500" class="num-input" style="width:64px;" value="92" oninput="renderPartyAdvisor()" />
+            <span class="row-sub" style="font-size:9px; color:#777;">ms (ISP)</span>
           </div>
           <div class="party-grid">
             <div class="party-cell" id="partyVvoCell"></div>
@@ -4211,17 +4240,43 @@
     }
 
     const PARTY_PRESETS = {
-      tokyo:   { name: "Tokyo / Osaka", vvo: 26,  nsk: 92 },
-      sapporo: { name: "Sapporo",       vvo: 18,  nsk: 86 },
-      seoul:   { name: "Seoul",         vvo: 32,  nsk: 98 },
-      vvo:     { name: "Vladivostok",   vvo: 8,   nsk: 76 },
-      khv:     { name: "Khabarovsk",    vvo: 16,  nsk: 68 },
-      nsk:     { name: "Novosibirsk",   vvo: 76,  nsk: 10 },
-      ekb:     { name: "Yekaterinburg", vvo: 98,  nsk: 34 },
-      mow:     { name: "Moscow",        vvo: 122, nsk: 52 },
-      ala:     { name: "Almaty/Astana", vvo: 105, nsk: 38 },
-      eu:      { name: "Europe (DE/SE)",vvo: 155, nsk: 86 }
+      tokyo:    { name: "Tokyo",             vvo: 26,  nsk: 92 },
+      osaka:    { name: "Osaka / Nagoya",    vvo: 34,  nsk: 98 },
+      sapporo:  { name: "Sapporo",           vvo: 18,  nsk: 86 },
+      sendai:   { name: "Sendai",            vvo: 24,  nsk: 90 },
+      fukuoka:  { name: "Fukuoka",           vvo: 40,  nsk: 105 },
+      okinawa:  { name: "Okinawa",           vvo: 56,  nsk: 122 },
+      seoul:    { name: "Seoul",             vvo: 32,  nsk: 98 },
+      taipei:   { name: "Taipei",            vvo: 62,  nsk: 128 },
+      hk:       { name: "Hong Kong",         vvo: 70,  nsk: 135 },
+      sg:       { name: "Singapore",         vvo: 98,  nsk: 158 },
+      vvo:      { name: "Vladivostok",       vvo: 8,   nsk: 76 },
+      khv:      { name: "Khabarovsk",        vvo: 16,  nsk: 68 },
+      sakhalin: { name: "Yuzhno-Sakhalinsk", vvo: 22,  nsk: 82 },
+      irkutsk:  { name: "Irkutsk",           vvo: 48,  nsk: 32 },
+      kja:      { name: "Krasnoyarsk",       vvo: 64,  nsk: 20 },
+      nsk:      { name: "Novosibirsk",       vvo: 76,  nsk: 10 },
+      ekb:      { name: "Yekaterinburg",     vvo: 98,  nsk: 34 },
+      mow:      { name: "Moscow",            vvo: 122, nsk: 52 },
+      spb:      { name: "Saint Petersburg",  vvo: 132, nsk: 62 },
+      ala:      { name: "Almaty",            vvo: 105, nsk: 38 },
+      nqz:      { name: "Astana",            vvo: 98,  nsk: 28 },
+      baku:     { name: "Baku",              vvo: 165, nsk: 95 },
+      tbs:      { name: "Tbilisi",           vvo: 160, nsk: 92 },
+      fra:      { name: "Frankfurt",         vvo: 155, nsk: 86 },
+      sto:      { name: "Stockholm",         vvo: 145, nsk: 76 },
+      lon:      { name: "London",            vvo: 168, nsk: 98 }
     };
+
+    function onPartyCityChange() {
+      const sel = document.getElementById("partyFriendCity");
+      const f = PARTY_PRESETS[sel?.value] || PARTY_PRESETS.tokyo;
+      const inV = document.getElementById("partyFriendVvo");
+      const inN = document.getElementById("partyFriendNsk");
+      if (inV) inV.value = f.vvo;
+      if (inN) inN.value = f.nsk;
+      renderPartyAdvisor();
+    }
 
     function togglePartyAdvisor() {
       const body = document.getElementById("partyBody");
@@ -4234,7 +4289,14 @@
     function renderPartyAdvisor() {
       const sel = document.getElementById("partyFriendCity");
       if (!sel) return;
-      const f = PARTY_PRESETS[sel.value] || PARTY_PRESETS.tokyo;
+      const preset = PARTY_PRESETS[sel.value] || PARTY_PRESETS.tokyo;
+      const inV = document.getElementById("partyFriendVvo");
+      const inN = document.getElementById("partyFriendNsk");
+      const f = {
+        name: preset.name,
+        vvo: Math.max(1, parseInt(inV?.value || preset.vvo, 10) || preset.vvo),
+        nsk: Math.max(1, parseInt(inN?.value || preset.nsk, 10) || preset.nsk)
+      };
       const vp = latestStatus?.vvo_probe || {};
       const myVvo = vp.compare_ping_ms != null ? vp.compare_ping_ms : vp.ping_ms;
       const myNsk = vp.nsk_ping_ms;
