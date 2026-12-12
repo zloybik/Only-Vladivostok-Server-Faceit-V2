@@ -20,6 +20,22 @@
 
 ---
 
+## Visual Preview — Interactive HD Route Radar & Live FACEIT Map
+
+<p align="center">
+  <img src="assets/demo-tokyo-live-faceit.png" alt="PATHFINDER Live FACEIT Radar (Tokyo Demo)" width="880" />
+  <br />
+  <sub><b>Live FACEIT Radar:</b> Real-time visualization of FACEIT Anti-Cheat <code>UDP 27015</code> server probes — <b>DROP 100%</b> (red) on unwanted regions while keeping <b>Vladivostok at 0ms</b> (green), with built-in <b>Strict Whitelist</b> &amp; <b>Privacy Mode</b>.</sub>
+</p>
+
+<p align="center">
+  <img src="assets/demo-tokyo-route-compare.png" alt="PATHFINDER Route Radar Before vs After (Tokyo Demo)" width="880" />
+  <br />
+  <sub><b>Route Radar (Before vs After):</b> Save your baseline route to visually compare ISP detour routing vs direct subsea / ExitLag routing (with rDNS POP correction, "Why This Server?" Hop Inspector, and 1-click HD PNG export).</sub>
+</p>
+
+---
+
 > [!WARNING]
 > **BETA TEST NOTICE / ベータテスト中**
 > This tool is currently in **public beta (`v2.0.4-beta`)**. Features, UI, and GeoIP rules may change between updates. If you find any bugs or routing quirks, click the **Debug** button in the footer and open an Issue!
