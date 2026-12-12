@@ -2813,13 +2813,69 @@
     window._watermarkTag = localStorage.getItem("pf_watermark") || "";
 
     const SUBSEA_CABLES = [
+      // Japan <-> Far East / Korea / Asia (Subsea)
       {
-        name: "RJCN (Naoetsu-Nakhodka)",
+        name: "RJCN (Naoetsu-Nakhodka | 900km)",
+        kind: "subsea",
         coords: [[138.24, 37.18], [136.5, 39.2], [134.8, 41.1], [132.89, 42.82]]
       },
       {
-        name: "HSCS (Ishikari-Vladivostok)",
+        name: "HSCS (Sapporo-Vladivostok)",
+        kind: "subsea",
         coords: [[141.32, 43.24], [138.2, 43.4], [135.1, 43.25], [131.89, 43.12]]
+      },
+      {
+        name: "KJCN (Busan-Fukuoka)",
+        kind: "subsea",
+        coords: [[129.07, 35.18], [129.7, 34.4], [130.4, 33.59]]
+      },
+      {
+        name: "APG / SJC (Tokyo-Taipei-HK-Singapore)",
+        kind: "subsea",
+        coords: [[139.95, 34.97], [132.0, 29.5], [121.56, 25.03], [114.17, 22.32], [109.5, 11.5], [103.82, 1.35]]
+      },
+      // Eurasia Terrestrial Backbones
+      {
+        name: "TEA Trans-Siberian (VVO-NSK-MOW-FRA)",
+        kind: "land",
+        coords: [[131.89, 43.12], [135.08, 48.48], [104.3, 52.29], [82.93, 55.04], [60.61, 56.84], [37.62, 55.76], [21.01, 52.23], [8.68, 50.11]]
+      },
+      {
+        name: "EPEG (Frankfurt-Moscow-Baku-Oman)",
+        kind: "land",
+        coords: [[8.68, 50.11], [21.01, 52.23], [37.62, 55.76], [44.5, 48.7], [49.87, 40.41], [51.39, 35.69], [58.4, 23.58]]
+      },
+      {
+        name: "Trans-Caspian / Silk Road (Baku-Astana-NSK)",
+        kind: "land",
+        coords: [[49.87, 40.41], [51.15, 43.65], [71.45, 51.17], [82.93, 55.04]]
+      },
+      // Europe <-> Asia & Baltic (Subsea)
+      {
+        name: "SEA-ME-WE 5 / AAE-1 (Singapore-Mumbai-Suez-EU)",
+        kind: "subsea",
+        coords: [[103.82, 1.35], [88.0, 6.0], [72.88, 19.07], [58.4, 23.58], [43.3, 12.6], [32.55, 29.97], [18.0, 36.5], [5.37, 43.3], [8.68, 50.11]]
+      },
+      {
+        name: "C-Lion1 (Helsinki-Frankfurt)",
+        kind: "subsea",
+        coords: [[24.94, 60.17], [19.8, 57.4], [12.1, 54.1], [8.68, 50.11]]
+      },
+      {
+        name: "Nordic Fiber (Stockholm-Helsinki-Moscow)",
+        kind: "land",
+        coords: [[18.07, 59.33], [24.94, 60.17], [30.33, 59.93], [37.62, 55.76]]
+      },
+      // Trans-Pacific & Trans-Atlantic (Subsea)
+      {
+        name: "FASTER / Unity (Tokyo-US West Coast)",
+        kind: "subsea",
+        coords: [[139.95, 34.97], [160.0, 40.0], [179.0, 42.0]]
+      },
+      {
+        name: "MAREA / TAT-14 (Europe-US East Coast)",
+        kind: "subsea",
+        coords: [[-0.13, 51.51], [-25.0, 50.0], [-52.0, 45.0], [-74.01, 40.71]]
       }
     ];
 
@@ -2911,23 +2967,28 @@
 
     function drawSubseaAndScale(ctx, W, H, toScreen, worldPx, topBar, viewH) {
       if (window._showCables) {
-        ctx.save();
-        ctx.setLineDash([4, 4]);
-        ctx.strokeStyle = "rgba(34, 211, 238, 0.72)";
-        ctx.lineWidth = 1.8;
         for (const cab of SUBSEA_CABLES) {
+          const isLand = cab.kind === "land";
+          const col = isLand ? "rgba(167, 139, 250, 0.58)" : "rgba(34, 211, 238, 0.62)";
           const pts = cab.coords.map(([lo, la]) => toScreen(lo, la));
+          ctx.save();
+          ctx.setLineDash(isLand ? [7, 4] : [4, 4]);
+          ctx.strokeStyle = col;
+          ctx.lineWidth = isLand ? 1.6 : 1.7;
           ctx.beginPath();
-          pts.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
+          pts.forEach(([x, y], i) => {
+            if (i === 0 || Math.abs(x - pts[i - 1][0]) > worldPx * 0.45) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          });
           ctx.stroke();
-          const mid = pts[1];
-          if (worldPx > W * 1.8 && mid[0] > 0 && mid[0] < W && mid[1] > topBar && mid[1] < topBar + viewH) {
-            ctx.fillStyle = "rgba(34, 211, 238, 0.85)";
+          const mid = pts[Math.floor(pts.length / 2)];
+          if (worldPx > W * 1.75 && mid[0] > 0 && mid[0] < W && mid[1] > topBar && mid[1] < topBar + viewH) {
+            ctx.fillStyle = isLand ? "rgba(196, 181, 253, 0.9)" : "rgba(103, 232, 249, 0.9)";
             ctx.font = "bold 9px monospace";
             ctx.fillText(cab.name, mid[0] + 5, mid[1] - 4);
           }
+          ctx.restore();
         }
-        ctx.restore();
       }
       // Shift+Click Ruler overlay (#16)
       if (window._mapRuler.length === 2) {
