@@ -1,13 +1,13 @@
 <div align="center">
   <img src="pathfinder-upper.png" alt="PATHFINDER" width="96" />
-  <h1>PATHFINDER — WinDivert GeoIP Relay v2.1.0-beta</h1>
+  <h1>PATHFINDER — WinDivert GeoIP Relay v2.1.1-beta</h1>
   <p>
     <strong>Transparent Windows GeoIP server filter, Live FACEIT Radar &amp; Northeast Asia Route Diagnostics (JA / EN Web UI)</strong><br />
     <sub>Prioritize Vladivostok / Novosibirsk at 0 ms, drop or delay unwanted regions, visualize real ISP routes &amp; subsea cables in HD.</sub>
   </p>
   <p>
     <img src="https://img.shields.io/badge/status-BETA%20TEST-f59e0b?style=for-the-badge" alt="Beta Status" />
-    <img src="https://img.shields.io/badge/version-v2.1.0--beta-22c55e?style=for-the-badge" alt="Version" />
+    <img src="https://img.shields.io/badge/version-v2.1.1--beta-22c55e?style=for-the-badge" alt="Version" />
     <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-3b82f6?style=for-the-badge" alt="Windows" />
     <img src="https://img.shields.io/badge/UI-JA%20%2F%20EN-111111?style=for-the-badge" alt="JA / EN UI" />
   </p>
@@ -38,8 +38,8 @@
 
 > [!WARNING]
 > **BETA TEST NOTICE / ベータテスト中**
-> This tool is currently in **public beta (`v2.1.0-beta`)**. If you find any bugs or routing quirks, click **Debug** (or **Issue Bundle** in the Process tab) and open an Issue!
-> 本ツールは現在 **ベータテスト中（v2.1.0-beta）** です。不具合や気づいた点があれば **Debug** または **Issue Bundle** からレポートを取得して Issue にてお知らせください。
+> This tool is currently in **public beta (`v2.1.1-beta`)**. If you find any bugs or routing quirks, click **Debug** (or **Issue Bundle** in the Process tab) and open an Issue!
+> 本ツールは現在 **ベータテスト中（v2.1.1-beta）** です。不具合や気づいた点があれば **Debug** または **Issue Bundle** からレポートを取得して Issue にてお知らせください。
 
 ---
 
@@ -49,12 +49,12 @@ Every GitHub Release includes **two packages** — pick whichever you prefer:
 
 | Package | Best For | Requirements | Antivirus Notes |
 |---|---|---|---|
-| **`PathfinderRelay-v2.1.0-beta-exe.zip`** | Quick plug-and-play (double-click `PathfinderRelay.exe`) | Windows 10/11 (Admin UAC) | Unsigned `.exe` may trigger SmartScreen / false positives |
-| **`PathfinderRelay-v2.1.0-beta-source.zip`** | Transparent open-source run (double-click `start.bat`) | Windows 10/11 + Python 3.9+ | **Zero** `.exe` AV false positives; 100% readable source |
+| **`PathfinderRelay-v2.1.1-beta-exe.zip`** | Quick plug-and-play (double-click `PathfinderRelay.exe`) | Windows 10/11 (Admin UAC) | Unsigned `.exe` may trigger SmartScreen / false positives |
+| **`PathfinderRelay-v2.1.1-beta-source.zip`** | Transparent open-source run (double-click `start.bat`) | Windows 10/11 + Python 3.9+ | **Zero** `.exe` AV false positives; 100% readable source |
 
 ---
 
-## Key Features (`v2.1.0-beta`)
+## Key Features (`v2.1.1-beta`)
 
 ### 🗺️ Interactive HD Radar & Northeast Asia Cartography
 - **Dual-Mode HD World Map (`Route Trace` ↔ `Live FACEIT`)**: Switch between interactive GeoIP traceroute visualization (`VVO Main .35`, `VVO Alt .160`, `NSK .199`, or any **`Custom IP`**) and live `UDP 27015` FACEIT AC probe monitoring with heatmap glow, layer filters (`BAN` / `ALLOW` / `PASS`), and **`▶ Replay`** wave animation.
@@ -65,6 +65,7 @@ Every GitHub Release includes **two packages** — pick whichever you prefer:
 - **DROP 100% / DELAY +1000ms + Strict Whitelist (`VDK / NSK only`)**: Push unwanted regions straight to `OUT_OF_BOUNDS` (`cqs: 0 / 100% loss`) or delay them live without restarting. **Strict Whitelist** auto-blocks any external UDP server outside your allowed cities (always protecting DNS `UDP 53` and `bypass_ips`).
 - **FACEIT AC Wave Tracker + ~10m Sync Countdown + Alerts**: Detects live `faceitservice.exe` (`UDP 27015`) waves locally, shows a ~10-minute CQS refresh countdown, and plays optional Web Audio chimes (`🔔`) + native Windows Toast notifications on **`SYNC: READY`**.
 - **1-Click Quick Profiles (`VDK Only` / `VDK + NSK` / `Monitor 0ms`)**, **Custom VDK/NSK Profiles**, and **Party Sync Code (`PF2-...`)** to sync settings with friends in 1 click.
+- **Local UDP Redirect (Multi-IP / CIDR + Probe Responder — Optional, OFF by default)**: Built-in user-space UDP DNAT engine (`Delay` tab) supporting multiple target IPs and CIDR subnets (e.g. `5.101.218.31, 5.101.218.35` or `5.101.218.0/24`), per-destination NAT tracking, and selectable **`Probe (0x01->0x02)`** / **`Raw Echo`** local loopback responder with live `Out | In | Probes | RTT` counters.
 - **Advanced Engine Controls**: **Auto-Resume after PANIC** (`30/45/60m`), **Auto-Safe (`cs2.exe`)** with exit cooldown, **Ping Floor**, **NSK Soft Delay**, **Jitter/Loss Simulator**, **Dry-Run (Shadow Mode)**, **Optional Configurable Global Hotkeys** (OFF & empty by default, WinAPI `RegisterHotKey`), **WireGuard `/24` & `/22 (agg)` exporter**, **Config Backup/Import**, and **Clear GeoIP Cache**.
 
 ### 🩺 Diagnostics, Benchmarks & ISP Tools
@@ -106,10 +107,10 @@ Every GitHub Release includes **two packages** — pick whichever you prefer:
 > Click **`Trace`** in the VVO status bar to open the **HD Route Radar** and see which country/hop is detouring your traffic. Either route **FACEIT** through **ExitLag** (`RU Khabarovsk` / `RU Vladivostok`) or copy a ready-made **ISP Ticket** in the Live tab.
 
 ### Quick Start
-1. **EXE version (`PathfinderRelay-v2.1.0-beta-exe.zip`)**:
+1. **EXE version (`PathfinderRelay-v2.1.1-beta-exe.zip`)**:
    - Extract the zip and run **`PathfinderRelay.exe`** (accept Administrator UAC).
    - The **PATHFINDER Web UI** opens automatically at `http://127.0.0.1:9090/`.
-2. **Source / `start.bat` version (`PathfinderRelay-v2.1.0-beta-source.zip`)**:
+2. **Source / `start.bat` version (`PathfinderRelay-v2.1.1-beta-source.zip`)**:
    - Extract the zip and double-click **`start.bat`**.
    - It automatically requests Admin UAC, installs `pydivert`, `geoip2`, `requests`, downloads `GeoLite2-City.mmdb` if missing, and opens the Web UI.
 
@@ -161,7 +162,8 @@ python pc_ctl.py panic
   - ブラウザ・Discord・OBS など無関係なアプリには**一切遅延をかけません**（常に `0ms` バイパス）。
   - Windows ファイアウォール等の恒久的なシステム変更は**残しません**（`Ctrl+C` で終了すると即座にパケットを解放し `WinDivert` を安全にアンロードします）。
 
-### 主な機能（`v2.1.0-beta`）
+### 主な機能（`v2.1.1-beta`）
+- **ローカルUDPリダイレクト（複数IP / CIDR・プローブ応答モード対応・デフォルトOFF）**: Delayタブから複数IPやCIDR（例：`5.101.218.31, 5.101.218.35` / `5.101.218.0/24`）を指定でき、宛先ごとのNAT管理と **`Probe (0x01->0x02)`** / **`Raw Echo`** 切替、`Out | In | Probes | RTT` 統計に対応。
 - **厳格ホワイトリスト（VDK / NSK のみ）＆ 1クリックプロファイル / `PF2` 同期コード**: 許可都市以外の全 UDP を自動遮断。`VDK Only` / `VDK + NSK` / `Monitor 0ms` をワンクリック切替でき、フレンドと同期コードで設定を揃えることも可能です。
 - **FACEIT AC 検出＆反映カウントダウン + 音声／Windows 通知**: `faceitservice.exe` の測定波（UDP 27015）を自動検知し、反映目安（約10分）と `SYNC: READY` 通知を表示します。
 - **フルスクリーン HD レーダー ＆ 北東アジア海底ケーブル表示**: `Route Trace` と `Live FACEIT` を切替可能。日本・韓国・中国・台湾・モンゴル〜ウラジオストクの主要10ケーブル（`RJCN` / `HSCS` / `RJK` / `KJCN` / `APG` 等）の個別表示、`Focus Asia`、昼夜ライン、配信者向け **`🔒 Privacy`** モードを搭載。
@@ -178,10 +180,10 @@ python pc_ctl.py panic
 > ルールを変更した後はアンチチートを1回再起動し、上部の **FACEIT AC 検出済み** 表示と **反映カウントダウン（5〜10分）** を待ってからページを更新してください。
 
 ### クイックスタート
-1. **EXE 版（`PathfinderRelay-v2.1.0-beta-exe.zip`）**:
+1. **EXE 版（`PathfinderRelay-v2.1.1-beta-exe.zip`）**:
    - 解凍して **`PathfinderRelay.exe`** を実行します（管理者権限の確認で「はい」）。
    - 自動的にブラウザで **PATHFINDER Web UI**（`http://127.0.0.1:9090/`）が開きます。
-2. **`start.bat`（ソース）版（`PathfinderRelay-v2.1.0-beta-source.zip`）**:
+2. **`start.bat`（ソース）版（`PathfinderRelay-v2.1.1-beta-source.zip`）**:
    - Python 3.9+ が入っていれば **`start.bat`** をダブルクリックするだけです（管理者権限取得・パッケージ導入・`GeoLite2-City.mmdb` 取得・UI 起動まで自動）。
 
 ---
