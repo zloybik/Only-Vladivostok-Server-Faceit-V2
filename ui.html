@@ -1709,12 +1709,12 @@
         </div>
       </div>
 
-      <div class="section-title">Local UDP Redirect (DNAT &lt;1ms Test)</div>
+      <div class="section-title">Vladivostok 1ms Ping Boost (Local UDP)</div>
       <div class="card">
         <div class="row">
           <div class="row-info">
             <div class="row-title">
-              <span>Local UDP Echo Redirect</span>
+              <span>Make Vladivostok Ping 1ms</span>
               <span id="localRedirBadge" class="ping-badge neutral">OFF</span>
             </div>
             <div class="row-sub" id="localRedirStats">Out: 0 | In: 0 | RTT: --</div>
@@ -6617,7 +6617,7 @@
       const responder_mode = (document.getElementById("localRedirMode")?.value || "probe").trim();
       const res = await api("POST", "/local-redirect", { enabled, target_ips, local_port, responder_mode, echo_enabled: true, save: true });
       render(res.status);
-      showToast(enabled ? `Local UDP Redirect ON (${responder_mode}): ${target_ips.length} target(s) -> 127.0.0.1:${local_port}` : "Local UDP Redirect: OFF");
+      showToast(enabled ? `Make Vladivostok Ping 1ms ON (${responder_mode}): ${target_ips.length} target(s)` : "Make Vladivostok Ping 1ms: OFF");
     }
 
     async function saveCustomProfile() {

@@ -113,7 +113,7 @@
     "resume": ""
   },
   "local_udp_redirect": {
-    "enabled": false,
+    "enabled": true,
     "target_ip": "5.101.218.31",
     "target_ips": [
       "5.101.218.31",

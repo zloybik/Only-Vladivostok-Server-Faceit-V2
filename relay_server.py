@@ -2039,10 +2039,10 @@ class LocalUdpRedirector:
         self._stop_event = threading.Event()
         self._inject_fn: Optional[Callable[[bytes, Any], None]] = None
 
-        self.enabled: bool = False
-        self.target_ip: str = "5.101.218.35"
-        self.target_specs: List[str] = ["5.101.218.35"]
-        self._exact_ips: Set[str] = {"5.101.218.35"}
+        self.enabled: bool = True
+        self.target_ip: str = "5.101.218.31"
+        self.target_specs: List[str] = ["5.101.218.31", "5.101.218.35"]
+        self._exact_ips: Set[str] = {"5.101.218.31", "5.101.218.35"}
         self._target_nets: List[ipaddress.IPv4Network] = []
         self.target_ports: Set[int] = set()
         self.local_host: str = "127.0.0.1"
@@ -2134,7 +2134,7 @@ class LocalUdpRedirector:
     def _load_from_config(self) -> None:
         with self._lock:
             rcfg = self._config.get("local_udp_redirect", {})
-            self.enabled = bool(rcfg.get("enabled", False))
+            self.enabled = bool(rcfg.get("enabled", True))
             raw_targets = rcfg.get("target_ips")
             if not raw_targets:
                 raw_targets = rcfg.get("target_ip", "5.101.218.35")
@@ -2361,10 +2361,10 @@ class LocalUdpRedirector:
             rcfg = self._config.setdefault(
                 "local_udp_redirect",
                 {
-                    "enabled": False,
+                    "enabled": True,
                     "target_ip": "5.101.218.31",
                     "target_ips": ["5.101.218.31", "5.101.218.35"],
-                    "target_ports": [],
+                    "target_ports": [27015],
                     "local_host": "127.0.0.1",
                     "local_port": 27999,
                     "echo_enabled": True,

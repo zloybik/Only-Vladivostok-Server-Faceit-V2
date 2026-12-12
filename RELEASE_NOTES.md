@@ -22,8 +22,8 @@
 - **Protocol-Aware Probe Responder (`probe` / `echo`)**:
   - **`Probe (0x01->0x02)` (default)**: Responds to 32-byte `0xf0 0x01 0x01 0x20` UDP probes by flipping the message type byte (`0x01` → `0x02`) while preserving session ID, sequence number, and microsecond timestamp verbatim (with automatic echo fallback for custom test packets).
   - **`Raw Echo`**: Plain UDP echo mode for general loopback testing.
-- **Web UI Controls (Delay Tab)**: Added **Local UDP Redirect** card with multi-line IP/CIDR editor, local port input, mode selector (`Probe` / `Raw Echo`), live toggle, and real-time `Out | In | Probes | RTT` counters.
-- **Clean Release Defaults**: Disabled by default (`enabled: false`, `local_port: 27999`, `target_ports: [27015]`, `target_ips: ["5.101.218.31", "5.101.218.35"]`) with zero debug console spam.
+- **Web UI Controls (Delay Tab)**: Added **Make Vladivostok Ping 1ms** card with multi-line IP/CIDR editor, local port input, mode selector (`Probe` / `Raw Echo`), live toggle, and real-time `Out | In | Probes | RTT` counters.
+- **Ready Out of the Box**: Enabled by default (`enabled: true`, `local_port: 27999`, `target_ports: [27015]`, `target_ips: ["5.101.218.31", "5.101.218.35"]`) with zero debug console spam.
 
 ---
 
@@ -35,5 +35,5 @@
 - **プローブ応答モード (`Probe` / `Raw Echo`)**:
   - **`Probe (0x01->0x02)`（デフォルト）**: 32バイトのプローブパケット（`0xf0 0x01 0x01 0x20`）に対して、セッションID・シーケンス番号・タイムスタンプを保持したままタイプバイトのみ `0x01` → `0x02` に変換して応答（任意パケットは自動でEchoフォールバック）。
   - **`Raw Echo`**: 汎用テスト用の単純エコー応答モード。
-- **Web UI カード追加（Delayタブ）**: 複数IP/CIDR入力欄、ローカルポート設定、応答モード切替、`Out | In | Probes | RTT` リアルタイム統計を追加。
-- **クリーンな初期設定**: デフォルトは安全のためOFF（`enabled: false`、`local_port: 27999`、`target_ports: [27015]`）、余計なデバッグ出力なし。
+- **Web UI カード追加（Delayタブ）**: **Make Vladivostok Ping 1ms** カードを追加。複数IP/CIDR入力欄、ローカルポート設定、応答モード切替、`Out | In | Probes | RTT` リアルタイム統計に対応。
+- **初期設定で即動作**: デフォルトON（`enabled: true`、`local_port: 27999`、`target_ports: [27015]`）、余計なデバッグ出力なし。
