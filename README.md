@@ -1,6 +1,6 @@
 <div align="center">
   <img src="pathfinder-upper.png" alt="PATHFINDER" width="96" />
-  <h1>PATHFINDER — WinDivert GeoIP Relay v2.0.4-beta</h1>
+  <h1>PATHFINDER — WinDivert GeoIP Relay v2.1.0-beta</h1>
   <p>
     <strong>Transparent Windows GeoIP server filter & interactive HD Route Radar for FACEIT (JA / EN Web UI)</strong><br />
     <sub>Prioritize Vladivostok / Novosibirsk at 0 ms, drop or delay unwanted regions, and visualize your real ISP route in HD.</sub>
@@ -38,8 +38,8 @@
 
 > [!WARNING]
 > **BETA TEST NOTICE / ベータテスト中**
-> This tool is currently in **public beta (`v2.0.4-beta`)**. Features, UI, and GeoIP rules may change between updates. If you find any bugs or routing quirks, click the **Debug** button in the footer and open an Issue!
-> 本ツールは現在 **ベータテスト中（v2.0.4-beta）** です。不具合や気づいた点があれば、フッターの **Debug** ボタンからレポートをコピーして Issue にてお知らせください。
+> This tool is currently in **public beta (`v2.1.0-beta`)**. Features, UI, and GeoIP rules may change between updates. If you find any bugs or routing quirks, click the **Debug** button in the footer and open an Issue!
+> 本ツールは現在 **ベータテスト中（v2.1.0-beta）** です。不具合や気づいた点があれば、フッターの **Debug** ボタンからレポートをコピーして Issue にてお知らせください。
 
 ---
 
@@ -49,12 +49,12 @@ Every GitHub Release includes **two packages** — pick whichever you prefer:
 
 | Package | Best For | Requirements | Antivirus Notes |
 |---|---|---|---|
-| **`PathfinderRelay-v2.0.4-beta-exe.zip`** | Quick plug-and-play (double-click `PathfinderRelay.exe`) | Windows 10/11 (Admin UAC) | Unsigned `.exe` may trigger SmartScreen / false positives |
-| **`PathfinderRelay-v2.0.4-beta-source.zip`** | Transparent open-source run (double-click `start.bat`) | Windows 10/11 + Python 3.9+ | **Zero** `.exe` AV false positives; 100% readable source |
+| **`PathfinderRelay-v2.1.0-beta-exe.zip`** | Quick plug-and-play (double-click `PathfinderRelay.exe`) | Windows 10/11 (Admin UAC) | Unsigned `.exe` may trigger SmartScreen / false positives |
+| **`PathfinderRelay-v2.1.0-beta-source.zip`** | Transparent open-source run (double-click `start.bat`) | Windows 10/11 + Python 3.9+ | **Zero** `.exe` AV false positives; 100% readable source |
 
 ---
 
-## Key Features (v2.0.4-beta+)
+## Key Features (v2.1.0-beta+)
 
 - **DROP 100% / DELAY +1000ms Live Switch**: Push unwanted FACEIT regions straight to `OUT_OF_BOUNDS` (`cqs: 0 / 100% loss`) or `+1000ms` delay without restarting. Always protects DNS (`UDP 53`) and `bypass_ips`.
 - **Strict Whitelist (`VDK / NSK only`)**: One-click future-proof mode that automatically blocks **any** external UDP packet from target processes outside your allowed cities (`Vladivostok` / `Novosibirsk`) — even if FACEIT adds brand-new server countries later.
@@ -92,10 +92,10 @@ Every GitHub Release includes **two packages** — pick whichever you prefer:
 
 ### Quick Start
 
-1. **EXE version (`PathfinderRelay-v2.0.4-beta-exe.zip`)**:
+1. **EXE version (`PathfinderRelay-v2.1.0-beta-exe.zip`)**:
    - Extract the zip and run **`PathfinderRelay.exe`** (accept Administrator UAC).
    - The **PATHFINDER Web UI** opens automatically at `http://127.0.0.1:9090/`.
-2. **Source / `start.bat` version (`PathfinderRelay-v2.0.4-beta-source.zip`)**:
+2. **Source / `start.bat` version (`PathfinderRelay-v2.1.0-beta-source.zip`)**:
    - Extract the zip and double-click **`start.bat`**.
    - It automatically requests Admin UAC, installs `pydivert`, `geoip2`, `requests`, downloads `GeoLite2-City.mmdb` if missing, and opens the Web UI.
 
@@ -140,7 +140,7 @@ python pc_ctl.py panic
 - **行うこと**: 対象プロセスの UDP 通信先 IP の地域を判別し、BAN 設定した地域だけをブロック/遅延します。ウラジオストク（優先 0ms）・ノボシビルスク（切替可）やブラウザ・Discord などの無関係なアプリは常に **0ms** のままです。
 - **行わないこと**: ゲームメモリの読取・改ざん、DLL インジェクト、通信内容の閲覧・書き換えは一切行いません。
 
-### 主な新機能（v2.0.4-beta+）
+### 主な新機能（v2.1.0-beta+）
 - **厳格ホワイトリスト（VDK / NSK のみ）**: 許可都市以外の全 UDP サーバー通信を自動遮断。今後 FACEIT が新しい国のサーバーを追加しても漏れません。
 - **FACEIT AC 検出＆反映カウントダウン**: `faceitservice.exe` の測定波（UDP 27015）を自動検知し、ルール変更後の反映目安（約10分）を表示します。
 - **フルスクリーン HD ルートレーダー ＆ Live FACEIT マップ**:
@@ -162,10 +162,10 @@ python pc_ctl.py panic
 
 ### クイックスタート
 
-1. **EXE 版（`PathfinderRelay-v2.0.4-beta-exe.zip`）**:
+1. **EXE 版（`PathfinderRelay-v2.1.0-beta-exe.zip`）**:
    - 解凍して **`PathfinderRelay.exe`** を実行します（管理者権限の確認で「はい」）。
    - 自動的にブラウザで **PATHFINDER Web UI**（`http://127.0.0.1:9090/`）が開きます。
-2. **`start.bat`（ソース）版（`PathfinderRelay-v2.0.4-beta-source.zip`）**:
+2. **`start.bat`（ソース）版（`PathfinderRelay-v2.1.0-beta-source.zip`）**:
    - Python 3.9+ が入っていれば **`start.bat`** をダブルクリックするだけです（管理者権限取得・パッケージ導入・`GeoLite2-City.mmdb` 取得・UI 起動まで自動）。
 
 ---

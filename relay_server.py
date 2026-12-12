@@ -126,7 +126,7 @@ def is_private_or_special_ipv4(ip_str: str) -> bool:
     return False
 
 
-APP_VERSION = "2.0.4-beta"
+APP_VERSION = "2.1.0-beta"
 
 
 def _norm_geo_name(name: str) -> str:
