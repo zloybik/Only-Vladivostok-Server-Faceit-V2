@@ -24,6 +24,7 @@ import logging
 import os
 import random
 import re
+import secrets
 import signal
 import socket
 import subprocess
@@ -2243,6 +2244,8 @@ class WinDivertInterceptor:
                 "packets_dropped": self._packets_dropped,
                 "packets_bypassed_process": self._packets_bypassed_process,
                 "uptime_sec": int(max(0.0, now - self._started_ts)),
+                "windivert_active": self._handle is not None,
+                "ram_mb": get_process_ram_mb(),
                 "recent_logs": list(self._recent_logs[:50]),
                 "pps_history": list(self._pps_history[-30:]),
                 "port_stats": sorted(
@@ -3714,6 +3717,33 @@ class GlobalHotkeyManager:
         self._thread.join(timeout=1.5)
 
 
+def get_process_ram_mb() -> float:
+    if os.name != "nt":
+        return 0.0
+    try:
+        class _PMC(ctypes.Structure):
+            _fields_ = [
+                ("cb", ctypes.c_uint32),
+                ("PageFaultCount", ctypes.c_uint32),
+                ("PeakWorkingSetSize", ctypes.c_size_t),
+                ("WorkingSetSize", ctypes.c_size_t),
+                ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                ("PagefileUsage", ctypes.c_size_t),
+                ("PeakPagefileUsage", ctypes.c_size_t),
+            ]
+        pmc = _PMC()
+        pmc.cb = ctypes.sizeof(_PMC)
+        hproc = ctypes.windll.kernel32.GetCurrentProcess()
+        if ctypes.windll.psapi.GetProcessMemoryInfo(hproc, ctypes.byref(pmc), pmc.cb):
+            return round(pmc.WorkingSetSize / (1024.0 * 1024.0), 1)
+    except Exception:
+        pass
+    return 0.0
+
+
 def send_windows_toast(title: str, message: str) -> None:
     """Zero-dependency Windows toast/balloon notification via PowerShell."""
     if os.name != "nt":
@@ -3826,6 +3856,11 @@ body {{ margin:0; padding:8px; background:transparent; font-family:'Segoe UI',mo
 <div class="box"><span id="dot" class="dot"></span><div><div class="title">PATHFINDER v{APP_VERSION}</div><div class="meta" id="meta">Connecting...</div></div><div class="ping" id="ping">--ms</div></div>
 <script>
 const TOK = "{expected_token}";
+const QS = new URLSearchParams(location.search);
+const TH = QS.get("theme") || "dark";
+const ACC = TH === "orange" ? "#ff6b2b" : (TH === "cyan" ? "#22d3ee" : (TH === "sakura" ? "#f472b6" : "#4ade80"));
+if (QS.get("compact") === "1") {{ document.querySelector(".box").style.padding = "5px 10px"; }}
+document.querySelector(".box").style.borderColor = ACC;
 async function tick() {{
   try {{
     const r = await fetch("/status", {{ headers: {{ "Authorization": "Bearer " + TOK }} }});
@@ -4286,6 +4321,12 @@ def make_control_handler(
                         str(payload.get("message", "")),
                     )
                     self._send_json(200, {"ok": True})
+                elif path == "/auth/regenerate":
+                    new_tok = secrets.token_hex(16)
+                    with engine._lock:
+                        engine.config.setdefault("control", {})["auth_token"] = new_tok
+                        engine.save_to_disk()
+                    self._send_json(200, {"ok": True, "new_token_saved": True})
                 elif path == "/self-update":
                     upd = updater.snapshot()
                     dl_url = upd.get("download_url") or upd.get("release_url")
@@ -4335,9 +4376,11 @@ def make_control_handler(
     return ControlHandler
 
 
-def run_server(config_path: str, open_ui: bool = False) -> None:
+def run_server(config_path: str, open_ui: bool = False, safe_mode: bool = False) -> None:
     with open(config_path, "r", encoding="utf-8") as fh:
         config = json.load(fh)
+    if safe_mode:
+        config.setdefault("delay", {})["global_enabled"] = False
 
     ctrl_cfg = config.get("control", {})
     ctrl_host = str(ctrl_cfg.get("listen_host", "127.0.0.1"))
@@ -4483,6 +4526,11 @@ def main() -> None:
         action="store_true",
         help="Open the local Web UI dashboard in your browser on startup",
     )
+    parser.add_argument(
+        "--safe",
+        action="store_true",
+        help="Start in safe mode with global_enabled=False (0ms)",
+    )
     args = parser.parse_args()
     cfg_path = resolve_local_path(args.config)
 
@@ -4498,7 +4546,7 @@ def main() -> None:
 
     open_ui = bool(args.open_ui) or bool(getattr(sys, "frozen", False))
     try:
-        run_server(cfg_path, open_ui=open_ui)
+        run_server(cfg_path, open_ui=open_ui, safe_mode=bool(args.safe))
     except (PermissionError, RuntimeError) as exc:
         log.error("%s", exc)
         if getattr(sys, "frozen", False):

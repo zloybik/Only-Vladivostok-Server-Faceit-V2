@@ -1286,6 +1286,42 @@
       color: #cbd5e1;
     }
     .cable-opt:hover { color: #fff; }
+    .cmdk-modal {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 2500;
+      background: rgba(5, 7, 12, 0.78);
+      align-items: flex-start;
+      justify-content: center;
+      padding-top: 12vh;
+    }
+    .cmdk-modal.open { display: flex; }
+    .cmdk-box {
+      width: 100%;
+      max-width: 420px;
+      background: #12151f;
+      border: 1px solid #32394c;
+      border-radius: 8px;
+      padding: 10px;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.7);
+    }
+    .cmdk-item {
+      padding: 7px 9px;
+      border-radius: 5px;
+      cursor: pointer;
+      font-family: monospace;
+      font-size: 11px;
+      color: #e5e7eb;
+      display: flex;
+      justify-content: space-between;
+    }
+    .cmdk-item:hover { background: #1e2436; color: #fff; }
+    @media (max-width: 520px) {
+      body { padding: 8px; }
+      .app-shell { max-width: 100%; }
+      .bench-grid { grid-template-columns: 1fr; }
+    }
   </style>
 </head>
 <body>
@@ -1804,9 +1840,22 @@
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:5px;">
           <button type="button" class="btn btn-sm" onclick="toggleConsoleVis()">Hide/Show Console</button>
           <button type="button" class="btn btn-sm" onclick="testWindowsToast()">Test Toast</button>
-          <a class="btn btn-sm" style="text-decoration:none;" href="/obs" target="_blank" rel="noopener">🎥 OBS Overlay</a>
+          <a class="btn btn-sm" style="text-decoration:none;" href="/obs?theme=dark" target="_blank" rel="noopener">🎥 OBS Overlay</a>
           <a class="btn btn-sm" style="text-decoration:none;" href="/api-docs" target="_blank" rel="noopener">🔌 API Docs</a>
+          <button type="button" class="btn btn-sm" onclick="downloadDiagBundle()">📦 Issue Bundle</button>
+          <button type="button" class="btn btn-sm" onclick="regenerateAuthToken()">🔐 Regen Token</button>
         </div>
+        <div class="row" style="border-top:1px solid #252525; padding-top:7px; gap:6px;">
+          <span class="row-sub" style="flex:1;">UI Polling Rate</span>
+          <select id="pollRateSelect" class="select-input" onchange="setPollingRate(this.value)">
+            <option value="1000">1.0s</option>
+            <option value="1500" selected>1.5s</option>
+            <option value="3000">3.0s</option>
+            <option value="5000">5.0s</option>
+          </select>
+          <button type="button" class="btn btn-sm" onclick="openCmdPalette()">Ctrl+K</button>
+        </div>
+        <div class="row-sub" style="font-family:monospace; font-size:9px; color:#777;">CLI: python pc_ctl.py panic | on --delay 1000 | status</div>
       </div>
     </div>
 
@@ -1907,6 +1956,14 @@
   </div>
 
   <div id="toast" class="toast"></div>
+
+  <!-- Quick Command Palette (Ctrl+K) -->
+  <div id="cmdkModal" class="cmdk-modal" onclick="if(event.target===this) closeCmdPalette()">
+    <div class="cmdk-box">
+      <input id="cmdkInput" class="text-input" style="width:100%; margin-bottom:7px;" placeholder="Type command (radar, bench, doctor, vdk, panic, obs, privacy)..." oninput="renderCmdPalette(this.value)" onkeydown="if(event.key==='Escape') closeCmdPalette()" />
+      <div id="cmdkList"></div>
+    </div>
+  </div>
 
   <!-- Fullscreen Interactive Route Radar Modal -->
   <div id="fullMapModal" class="map-modal">
@@ -2773,7 +2830,8 @@
         const mins = Math.floor(st.uptime_sec / 60);
         const hh = Math.floor(mins / 60);
         const mm = mins % 60;
-        upEl.textContent = hh > 0 ? `Up ${hh}h${mm}m` : `Up ${mm}m`;
+        const ramStr = st.ram_mb ? ` • ${st.ram_mb}MB` : "";
+        upEl.textContent = (hh > 0 ? `Up ${hh}h${mm}m` : `Up ${mm}m`) + ramStr;
       }
       renderLiveConsole(st.recent_logs || []);
     }
@@ -2826,8 +2884,13 @@
     }
     applyUiTheme(localStorage.getItem("pf_ui_theme") || "dark");
 
-    // Global UI keyboard shortcuts (#40)
+    // Global UI keyboard shortcuts (#40 + Ctrl+K Command Palette #109)
     window.addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        openCmdPalette();
+        return;
+      }
       const tag = (document.activeElement && document.activeElement.tagName) || "";
       if (["INPUT", "TEXTAREA", "SELECT"].includes(tag)) return;
       if (e.ctrlKey || e.altKey || e.metaKey) return;
@@ -2838,6 +2901,79 @@
       else if (k === "p") togglePrivacyMode();
       else if (k === " ") { e.preventDefault(); refreshStatus(); showToast("Refreshed"); }
     });
+
+    const CMDK_ACTIONS = [
+      { label: "Open Live FACEIT Radar Map", key: "R", fn: () => openFullMap("live") },
+      { label: "Focus Northeast Asia on Map", key: "Asia", fn: () => { openFullMap("live"); setTimeout(focusNortheastAsia, 80); } },
+      { label: "Profile: VDK Only (DROP + Strict)", key: "VDK", fn: () => applyQuickProfile("vdk") },
+      { label: "Profile: VDK + NSK (DROP)", key: "Both", fn: () => applyQuickProfile("both") },
+      { label: "PANIC RESET (0ms + Flush)", key: "0ms", fn: () => panicReset() },
+      { label: "Run 1-Click Network Doctor", key: "Doc", fn: () => runNetworkDoctor() },
+      { label: "Run 15s CQS Stress Benchmark", key: "B", fn: () => runBenchmarkNow() },
+      { label: "Export Share Card PNG (800x420)", key: "Card", fn: () => exportShareCardPng() },
+      { label: "Run Full Network Audit", key: "Audit", fn: () => runFullAudit() },
+      { label: "Toggle Streamer Privacy Mode", key: "P", fn: () => togglePrivacyMode() },
+      { label: "Open OBS Transparent Overlay", key: "OBS", fn: () => window.open("/obs?theme=dark", "_blank") },
+      { label: "Open Local REST API Docs", key: "API", fn: () => window.open("/api-docs", "_blank") }
+    ];
+
+    function openCmdPalette() {
+      const m = document.getElementById("cmdkModal");
+      const inp = document.getElementById("cmdkInput");
+      if (!m || !inp) return;
+      m.classList.add("open");
+      inp.value = "";
+      renderCmdPalette("");
+      setTimeout(() => inp.focus(), 20);
+    }
+
+    function closeCmdPalette() {
+      const m = document.getElementById("cmdkModal");
+      if (m) m.classList.remove("open");
+    }
+
+    function renderCmdPalette(q) {
+      const list = document.getElementById("cmdkList");
+      if (!list) return;
+      const low = String(q || "").trim().toLowerCase();
+      const hits = CMDK_ACTIONS.filter(a => !low || a.label.toLowerCase().includes(low) || a.key.toLowerCase().includes(low));
+      list.innerHTML = hits.map((a, idx) =>
+        `<div class="cmdk-item" onclick="runCmdPaletteIdx(${CMDK_ACTIONS.indexOf(a)})"><span>${a.label}</span><span style="color:#6b7280;">${a.key}</span></div>`
+      ).join("") || `<div class="row-sub" style="padding:8px;">No matching commands</div>`;
+    }
+
+    function runCmdPaletteIdx(idx) {
+      closeCmdPalette();
+      if (CMDK_ACTIONS[idx]) CMDK_ACTIONS[idx].fn();
+    }
+
+    async function downloadDiagBundle() {
+      const st = JSON.parse(JSON.stringify(latestStatus || {}));
+      const bundle = { generated_at: new Date().toISOString(), status: st };
+      const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = "pathfinder-issue-bundle.json";
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast("Saved sanitized diagnostic JSON bundle!");
+    }
+
+    async function regenerateAuthToken() {
+      if (!window.confirm("Regenerate auth_token in config.json? You will need to restart PATHFINDER after.")) return;
+      const res = await api("POST", "/auth/regenerate", {});
+      showToast(res.ok ? "New random auth_token saved — restart relay!" : "Failed");
+    }
+
+    window._pollIntervalMs = parseInt(localStorage.getItem("pf_poll_ms") || "1500", 10) || 1500;
+    function setPollingRate(ms) {
+      const v = Math.max(1000, Math.min(5000, parseInt(ms, 10) || 1500));
+      window._pollIntervalMs = v;
+      localStorage.setItem("pf_poll_ms", String(v));
+      clearInterval(window._pollTimerId);
+      window._pollTimerId = setInterval(refreshStatus, v);
+      showToast(`Polling rate: ${(v / 1000).toFixed(1)}s`);
+    }
 
     // First-time setup hint (#51)
     if (!localStorage.getItem("pf_seen_wizard")) {
@@ -6518,8 +6654,10 @@
     }
 
     setLang(currentLang);
+    const pSel = document.getElementById("pollRateSelect");
+    if (pSel) pSel.value = String(window._pollIntervalMs);
     refreshStatus();
-    setInterval(refreshStatus, 1500);
+    window._pollTimerId = setInterval(refreshStatus, window._pollIntervalMs);
   </script>
 </body>
 </html>
