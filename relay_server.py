@@ -2665,6 +2665,7 @@ class VladivostokProbe:
             "checked_at": "",
             "user_geo": None,
             "history": [],
+            "spike_log": [],
             "benchmark": {
                 "running": False,
                 "checked_at": "",
@@ -3113,7 +3114,7 @@ class VladivostokProbe:
             return
         try:
             resp = requests.get(
-                "http://ip-api.com/json/?fields=status,country,city,lat,lon",
+                "http://ip-api.com/json/?fields=status,country,city,lat,lon,isp,org,as",
                 timeout=3.5,
             )
             if resp.status_code == 200:
@@ -3128,11 +3129,119 @@ class VladivostokProbe:
                         self._state["user_geo"] = {
                             "city": str(data.get("city") or "").strip(),
                             "country": str(data.get("country") or "").strip(),
+                            "isp": str(data.get("isp") or data.get("org") or "").strip(),
+                            "asn": str(data.get("as") or "").strip(),
                             "lat": float(data["lat"]),
                             "lon": float(data["lon"]),
                         }
         except Exception:
             pass
+
+    def run_dns_race(self) -> List[Dict[str, Any]]:
+        servers = [
+            ("Cloudflare", "1.1.1.1"),
+            ("Google", "8.8.8.8"),
+            ("Quad9", "9.9.9.9"),
+            ("Yandex", "77.88.8.8"),
+        ]
+        out: List[Dict[str, Any]] = []
+        lock = threading.Lock()
+
+        def _one(name: str, ip_s: str) -> None:
+            st = self._run_ping_stats(ip_s, count=3)
+            with lock:
+                out.append({"name": name, "ip": ip_s, "ping_ms": st["ping_ms"], "loss_pct": st["loss_pct"]})
+
+        threads = [threading.Thread(target=_one, args=s, daemon=True) for s in servers]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=6.0)
+        out.sort(key=lambda x: x["ping_ms"] if x["ping_ms"] is not None else 9999)
+        return out
+
+    def run_mtu_check(self) -> Dict[str, Any]:
+        target = self.target_ip or "5.101.218.35"
+        if os.name != "nt":
+            return {"target": target, "max_payload": None, "mtu": None, "status": "windows_only"}
+        for payload_sz in (1472, 1452, 1420, 1380):
+            try:
+                proc = subprocess.run(
+                    ["ping", "-n", "2", "-f", "-l", str(payload_sz), "-w", "1200", target],
+                    capture_output=True,
+                    timeout=5.0,
+                    creationflags=0x08000000,
+                )
+                txt = proc.stdout.decode("utf-8", errors="ignore").lower()
+                if proc.returncode == 0 and "fragmented" not in txt and ("ms" in txt):
+                    return {
+                        "target": target,
+                        "max_payload": payload_sz,
+                        "mtu": payload_sz + 28,
+                        "status": "ok" if payload_sz == 1472 else "reduced",
+                    }
+            except Exception:
+                pass
+        return {"target": target, "max_payload": None, "mtu": None, "status": "blocked"}
+
+    def run_bufferbloat_test(self) -> Dict[str, Any]:
+        target = self.target_ip or "5.101.218.35"
+        idle = self._run_ping_stats(target, count=3)
+        loaded_res: Dict[str, Any] = {}
+
+        def _load_worker() -> None:
+            if requests is None:
+                return
+            try:
+                requests.get("https://speed.cloudflare.com/__down?bytes=2500000", timeout=4.0)
+            except Exception:
+                pass
+
+        lt = threading.Thread(target=_load_worker, daemon=True)
+        lt.start()
+        time.sleep(0.25)
+        loaded = self._run_ping_stats(target, count=4)
+        lt.join(timeout=4.5)
+        idle_ms = idle.get("ping_ms")
+        load_ms = loaded.get("ping_ms")
+        bloat = (load_ms - idle_ms) if (idle_ms is not None and load_ms is not None) else None
+        if bloat is None:
+            grade = "?"
+        elif bloat <= 10:
+            grade = "A+"
+        elif bloat <= 25:
+            grade = "A"
+        elif bloat <= 60:
+            grade = "B"
+        else:
+            grade = "C"
+        loaded_res = {"idle_ms": idle_ms, "loaded_ms": load_ms, "bloat_ms": bloat, "grade": grade}
+        return loaded_res
+
+    def run_ping_race(self) -> List[Dict[str, Any]]:
+        regions = [
+            ("Vladivostok", self.target_ip or "5.101.218.35"),
+            ("Novosibirsk", self.nsk_ip or "146.185.199.1"),
+            ("Singapore", "51.79.162.102"),
+            ("Moscow", "92.38.138.34"),
+            ("Stockholm", "212.102.62.129"),
+            ("Frankfurt", "57.129.24.99"),
+        ]
+        out: List[Dict[str, Any]] = []
+        lock = threading.Lock()
+
+        def _one(name: str, ip_s: str) -> None:
+            st = self._run_ping_stats(ip_s, count=3)
+            with lock:
+                out.append({"region": name, "ip": ip_s, "ping_ms": st["ping_ms"], "jitter_ms": st["jitter_ms"], "loss_pct": st["loss_pct"]})
+
+        threads = [threading.Thread(target=_one, args=r, daemon=True) for r in regions]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=7.0)
+        out.sort(key=lambda x: x["ping_ms"] if x["ping_ms"] is not None else 9999)
+        return out
 
     def _loop(self) -> None:
         threading.Thread(
@@ -3184,16 +3293,31 @@ class VladivostokProbe:
                 ts_now = time.strftime("%H:%M:%S")
                 self._state["checked_at"] = ts_now
                 hist = self._state.setdefault("history", [])
+                loss_max = max(main_s["loss_pct"] or 0, nsk_s["loss_pct"] or 0)
+                jit_max = max(main_s["jitter_ms"] or 0, nsk_s["jitter_ms"] or 0)
                 hist.append(
                     {
                         "t": ts_now,
                         "vvo": main_s["ping_ms"],
                         "nsk": nsk_s["ping_ms"],
-                        "loss": max(main_s["loss_pct"] or 0, nsk_s["loss_pct"] or 0),
+                        "loss": loss_max,
                     }
                 )
-                if len(hist) > 30:
-                    del hist[:-30]
+                if len(hist) > 240:
+                    del hist[:-240]
+                if loss_max > 0 or jit_max >= 15:
+                    spikes = self._state.setdefault("spike_log", [])
+                    spikes.insert(
+                        0,
+                        {
+                            "t": ts_now,
+                            "vvo": main_s["ping_ms"],
+                            "nsk": nsk_s["ping_ms"],
+                            "jitter": jit_max,
+                            "loss": loss_max,
+                        },
+                    )
+                    del spikes[30:]
             self._wake_event.wait(timeout=self.interval_sec)
             self._wake_event.clear()
 
@@ -3689,6 +3813,14 @@ def make_control_handler(
                         200,
                         {"ok": True, "status": self._full_status(engine.status_snapshot())},
                     )
+                elif path == "/diag/dns":
+                    self._send_json(200, {"ok": True, "results": vvo_probe.run_dns_race()})
+                elif path == "/diag/mtu":
+                    self._send_json(200, {"ok": True, "result": vvo_probe.run_mtu_check()})
+                elif path == "/diag/bufferbloat":
+                    self._send_json(200, {"ok": True, "result": vvo_probe.run_bufferbloat_test()})
+                elif path == "/diag/ping-race":
+                    self._send_json(200, {"ok": True, "results": vvo_probe.run_ping_race()})
                 elif path == "/auto-safe":
                     auto_safe.update(payload)
                     self._send_json(

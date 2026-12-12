@@ -1316,6 +1316,7 @@
         <span id="benchTime" style="color:#888; font-weight:400;"></span>
       </div>
       <div id="benchGrid" class="bench-grid"></div>
+      <div id="benchHist" style="margin-bottom:7px; font-family:monospace; font-size:9.5px; color:#9ca3af;"></div>
       <div class="row" style="gap:6px;">
         <button type="button" id="btnBenchRerun" class="btn btn-sm" onclick="rerunBenchmarkNow()">Re-run (15s)</button>
         <button type="button" class="btn btn-sm" style="flex:1; color:#86efac; border-color:#23542f;" onclick="exportShareCardPng()">Share Card PNG</button>
@@ -1718,6 +1719,29 @@
           <button type="button" class="btn" id="tBtnCopyWg" onclick="copyWgAllowedIps()">AllowedIPs をコピー</button>
           <button type="button" class="btn btn-sm" id="tBtnClearWg" onclick="clearDiscovered()">クリア</button>
         </div>
+      </div>
+
+      <div class="section-title">Diagnostics &amp; ISP Tools</div>
+      <div class="card" style="gap:7px;">
+        <div id="ispDetectLine" class="row-sub" style="font-family:monospace;">ISP: detecting...</div>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:5px;">
+          <button type="button" class="btn btn-sm" onclick="runDiagTool('dns')">🌐 DNS Race</button>
+          <button type="button" class="btn btn-sm" onclick="runDiagTool('mtu')">🔬 MTU 1472</button>
+          <button type="button" class="btn btn-sm" onclick="runDiagTool('bufferbloat')">⚡ Bufferbloat</button>
+          <button type="button" class="btn btn-sm" onclick="runDiagTool('ping-race')">🆚 6-Region Race</button>
+        </div>
+        <div id="diagOutput" style="display:none; background:#11131a; border:1px solid #262b38; border-radius:5px; padding:7px 8px; font-family:monospace; font-size:10px; color:#d1d5db; line-height:1.5;"></div>
+        <div class="row" style="gap:5px; border-top:1px solid #252525; padding-top:7px;">
+          <select id="jpIspPreset" class="select-input" style="flex:1;">
+            <option value="nuro">NURO光 (Sony Network)</option>
+            <option value="ntt">NTTフレッツ / OCN</option>
+            <option value="au">auひかり (KDDI)</option>
+            <option value="softbank">SoftBank光</option>
+          </select>
+          <button type="button" class="btn btn-sm" onclick="copyJpIspTicket()">Copy Ticket</button>
+          <button type="button" class="btn btn-sm" onclick="copyExitLagCheat()">ExitLag</button>
+        </div>
+        <div id="spikeLogLine" class="row-sub" style="font-family:monospace; font-size:9.5px;">Loss/Jitter Spikes: none</div>
       </div>
 
       <div class="section-head">
@@ -2149,6 +2173,29 @@
       renderVvoSparkline(vp.history || [], tier);
       renderBenchBox(vp.benchmark || {});
       renderPartyAdvisor();
+      const ispEl = document.getElementById("ispDetectLine");
+      if (ispEl) {
+        const ug = vp.user_geo;
+        if (window._privacyMode) {
+          ispEl.textContent = "ISP: Hidden (Privacy Mode ON)";
+        } else if (ug && (ug.isp || ug.asn)) {
+          ispEl.textContent = `ISP: ${ug.isp || "Unknown"} ${ug.asn ? "(" + ug.asn + ")" : ""}`;
+        } else {
+          ispEl.textContent = "ISP: detecting...";
+        }
+      }
+      const spEl = document.getElementById("spikeLogLine");
+      if (spEl) {
+        const sp = vp.spike_log || [];
+        if (!sp.length) {
+          spEl.textContent = "Loss/Jitter Spikes: 0 (clean)";
+          spEl.style.color = "#86efac";
+        } else {
+          const last = sp[0];
+          spEl.textContent = `Spikes (${sp.length}): last ${last.t} — VVO ${last.vvo ?? "-"}ms, jit ±${last.jitter}ms, loss ${last.loss}%`;
+          spEl.style.color = "#fca5a5";
+        }
+      }
 
       // Tracert panel (session-cached Main + Alt + separate NSK)
       const tBtn = document.getElementById("btnTraceVvo");
@@ -4763,6 +4810,85 @@
           </div>
         `;
       }).join("");
+      // Ping distribution histogram (#57)
+      const histEl = document.getElementById("benchHist");
+      const refS = (nodes.alt?.samples?.length ? nodes.alt.samples : nodes.main?.samples) || [];
+      if (histEl && refS.length >= 3) {
+        const minS = Math.min(...refS), maxS = Math.max(...refS);
+        const mid1 = Math.round(minS + (maxS - minS) * 0.33);
+        const mid2 = Math.round(minS + (maxS - minS) * 0.66);
+        const b1 = refS.filter(x => x <= mid1).length;
+        const b2 = refS.filter(x => x > mid1 && x <= mid2).length;
+        const b3 = refS.filter(x => x > mid2).length;
+        const pct = n => Math.round((n / refS.length) * 100);
+        histEl.innerHTML =
+          `Distribution (VVO): <span style="color:#4ade80;">${minS}-${mid1}ms: ${pct(b1)}%</span> | ` +
+          `<span style="color:#facc15;">${mid1 + 1}-${mid2}ms: ${pct(b2)}%</span> | ` +
+          `<span style="color:#f87171;">>${mid2}ms: ${pct(b3)}%</span>`;
+      } else if (histEl) {
+        histEl.textContent = "";
+      }
+    }
+
+    async function runDiagTool(kind) {
+      const box = document.getElementById("diagOutput");
+      box.style.display = "block";
+      box.textContent = `Running ${kind}...`;
+      try {
+        const res = await api("POST", `/diag/${kind}`, {});
+        if (kind === "dns") {
+          box.innerHTML = (res.results || []).map((r, i) =>
+            `<div>${i === 0 ? "🏆" : "•"} <b>${r.name}</b> (${r.ip}): <span style="color:${r.ping_ms != null && r.ping_ms < 25 ? "#4ade80" : "#facc15"};">${r.ping_ms != null ? r.ping_ms + "ms" : "timeout"}</span></div>`
+          ).join("");
+        } else if (kind === "mtu") {
+          const r = res.result || {};
+          box.innerHTML = r.mtu
+            ? `<b>Optimal MTU to VVO:</b> <span style="color:${r.mtu === 1500 ? "#4ade80" : "#facc15"};">${r.mtu}</span> (payload ${r.max_payload} bytes, ${r.status})`
+            : `MTU test blocked by ICMP filter on path.`;
+        } else if (kind === "bufferbloat") {
+          const r = res.result || {};
+          box.innerHTML = `<b>Bufferbloat Grade: <span style="color:${r.grade === "A+" || r.grade === "A" ? "#4ade80" : "#facc15"};">${r.grade || "?"}</span></b> | Idle: ${r.idle_ms ?? "-"}ms -> Loaded: ${r.loaded_ms ?? "-"}ms (+${r.bloat_ms ?? "?"}ms)`;
+        } else if (kind === "ping-race") {
+          box.innerHTML = (res.results || []).map((r, i) =>
+            `<div>${i + 1}. <b>${r.region}</b>: <span style="color:${r.ping_ms != null && r.ping_ms < 50 ? "#4ade80" : (r.ping_ms <= 120 ? "#facc15" : "#f87171")};">${r.ping_ms != null ? r.ping_ms + "ms" : "timeout"}</span> (±${r.jitter_ms ?? 0}ms, ${r.loss_pct ?? 0}%)</div>`
+          ).join("");
+        }
+      } catch (e) {
+        box.textContent = "Error: " + e.message;
+      }
+    }
+
+    async function copyJpIspTicket() {
+      const isp = document.getElementById("jpIspPreset")?.value || "nuro";
+      const ispNames = {
+        nuro: "NURO光サポート窓口 御中",
+        ntt: "NTTフレッツ / OCN カスタマーサポート 御中",
+        au: "auひかり (KDDI) サポート窓口 御中",
+        softbank: "SoftBank光 サポート窓口 御中"
+      };
+      const vp = latestStatus?.vvo_probe || {};
+      const hops = vp.traces?.main?.hops || [];
+      const hopTxt = hops.map(h => `  ${h.hop}. ${h.ip} (${h.rtt_ms != null ? h.rtt_ms + "ms" : "*"}) ${h.location}`).join("\n") || "  (Run Trace first to attach hops)";
+      const txt =
+        `${ispNames[isp]}\n\n` +
+        `お世話になっております。ロシア・ウラジオストク向け（5.101.218.0/24）の国際通信経路について調査をお願いしたくご連絡いたしました。\n` +
+        `現在、直通海底ケーブル（20〜40ms）ではなく海外迂回ルート（約 ${vp.ping_ms ?? "?"}ms）を通っている状況です。\n\n` +
+        `【計測結果 (5.101.218.35)】\n${hopTxt}\n\n` +
+        `5.101.218.0/24 宛てのBGPピアリング／経路最適化をご確認いただけますでしょうか。よろしくお願いいたします。`;
+      try { await navigator.clipboard.writeText(txt); } catch (e) {}
+      showToast(`Copied ${isp.toUpperCase()} Japanese ISP ticket!`);
+    }
+
+    async function copyExitLagCheat() {
+      const txt =
+        "=== ExitLag Setup for Vladivostok / Novosibirsk ===\n" +
+        "1. Add game: FACEIT Anti-Cheat & Counter-Strike 2\n" +
+        "2. Recommended VVO Route: RU Khabarovsk 01/02 or RU Vladivostok\n" +
+        "3. Recommended NSK Route: RU Novosibirsk 01\n" +
+        "4. TCP Routes: 0 | UDP Routes: 2\n" +
+        "5. Keep PATHFINDER in DROP 100% mode, restart FACEIT AC once, wait 5-10 min.";
+      try { await navigator.clipboard.writeText(txt); } catch (e) {}
+      showToast("Copied ExitLag Route Cheat-Sheet!");
     }
 
     async function rerunBenchmarkNow() {
