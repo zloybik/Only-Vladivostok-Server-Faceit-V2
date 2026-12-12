@@ -2036,6 +2036,11 @@ class WinDivertInterceptor:
         self._ac_wave_count: int = 0
         self._started_ts: float = time.monotonic()
         self._recent_logs: List[Dict[str, Any]] = []
+        self._pps_sec_bucket: int = int(time.monotonic())
+        self._pps_cur_drop: int = 0
+        self._pps_cur_allow: int = 0
+        self._pps_history: List[Dict[str, int]] = []
+        self._port_stats: Dict[int, Dict[str, int]] = {}
 
         self.delay_queue = PacketDelayQueue(
             send_fn=self._safe_send, max_held_packets=self.max_held_packets
@@ -2233,6 +2238,19 @@ class WinDivertInterceptor:
                 "packets_bypassed_process": self._packets_bypassed_process,
                 "uptime_sec": int(max(0.0, now - self._started_ts)),
                 "recent_logs": list(self._recent_logs[:50]),
+                "pps_history": list(self._pps_history[-30:]),
+                "port_stats": sorted(
+                    [
+                        {
+                            "port": p,
+                            "count": st["count"],
+                            "avg_bytes": int(round(st["bytes"] / max(1, st["count"]))),
+                        }
+                        for p, st in self._port_stats.items()
+                    ],
+                    key=lambda x: x["count"],
+                    reverse=True,
+                )[:8],
                 "ac_status": {
                     "detected": wave_count > 0,
                     "wave_count": wave_count,
@@ -2395,6 +2413,27 @@ class WinDivertInterceptor:
                     measured_rtt_ms=measured_rtt,
                     enriched=False,
                 )
+
+            if proto == "UDP" and port > 0:
+                pkt_len = len(packet.raw) if getattr(packet, "raw", None) else 0
+                cur_sec = int(time.monotonic())
+                with self._seen_lock:
+                    if cur_sec != self._pps_sec_bucket:
+                        self._pps_history.append(
+                            {"drop": self._pps_cur_drop, "allow": self._pps_cur_allow}
+                        )
+                        if len(self._pps_history) > 30:
+                            del self._pps_history[:-30]
+                        self._pps_sec_bucket = cur_sec
+                        self._pps_cur_drop = 0
+                        self._pps_cur_allow = 0
+                    if verdict in ("drop", "delay"):
+                        self._pps_cur_drop += 1
+                    else:
+                        self._pps_cur_allow += 1
+                    ps = self._port_stats.setdefault(port, {"count": 0, "bytes": 0})
+                    ps["count"] += 1
+                    ps["bytes"] += pkt_len
 
             if self.engine.dry_run:
                 self._safe_send(packet)
@@ -3666,6 +3705,165 @@ class GlobalHotkeyManager:
         self._thread.join(timeout=1.5)
 
 
+def send_windows_toast(title: str, message: str) -> None:
+    """Zero-dependency Windows toast/balloon notification via PowerShell."""
+    if os.name != "nt":
+        return
+    t_safe = str(title or "PATHFINDER").replace("'", "").replace('"', "")[:64]
+    m_safe = str(message or "").replace("'", "").replace('"', "")[:200]
+    ps_script = (
+        "Add-Type -AssemblyName System.Windows.Forms; "
+        "$n = New-Object System.Windows.Forms.NotifyIcon; "
+        "$n.Icon = [System.Drawing.SystemIcons]::Information; "
+        "$n.Visible = $true; "
+        f"$n.ShowBalloonTip(4000, '{t_safe}', '{m_safe}', [System.Windows.Forms.ToolTipIcon]::Info); "
+        "Start-Sleep -Seconds 4; $n.Dispose()"
+    )
+    try:
+        subprocess.Popen(
+            ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_script],
+            creationflags=0x08000000,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except Exception:
+        pass
+
+
+def get_autostart_enabled() -> bool:
+    if os.name != "nt":
+        return False
+    try:
+        res = subprocess.run(
+            ["schtasks", "/Query", "/TN", "PathfinderRelayAutostart"],
+            capture_output=True,
+            timeout=3.0,
+            creationflags=0x08000000,
+        )
+        return res.returncode == 0
+    except Exception:
+        return False
+
+
+def set_autostart_enabled(enabled: bool) -> Tuple[bool, str]:
+    if os.name != "nt":
+        return False, "Windows only"
+    try:
+        if enabled:
+            if getattr(sys, "frozen", False):
+                tr_cmd = f'"{sys.executable}"'
+            else:
+                tr_cmd = f'"{sys.executable}" "{os.path.abspath(__file__)}" --open-ui'
+            res = subprocess.run(
+                [
+                    "schtasks",
+                    "/Create",
+                    "/TN",
+                    "PathfinderRelayAutostart",
+                    "/TR",
+                    tr_cmd,
+                    "/SC",
+                    "ONLOGON",
+                    "/RL",
+                    "HIGHEST",
+                    "/F",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=5.0,
+                creationflags=0x08000000,
+            )
+            return res.returncode == 0, (res.stdout or res.stderr or "").strip()
+        else:
+            res = subprocess.run(
+                ["schtasks", "/Delete", "/TN", "PathfinderRelayAutostart", "/F"],
+                capture_output=True,
+                text=True,
+                timeout=5.0,
+                creationflags=0x08000000,
+            )
+            return True, (res.stdout or res.stderr or "Removed").strip()
+    except Exception as exc:
+        return False, str(exc)
+
+
+def toggle_console_window(hide: Optional[bool] = None) -> bool:
+    if os.name != "nt":
+        return False
+    try:
+        hwnd = ctypes.windll.kernel32.GetConsoleWindow()
+        if not hwnd:
+            return False
+        user32 = ctypes.windll.user32
+        is_vis = bool(user32.IsWindowVisible(hwnd))
+        if hide is None:
+            hide = is_vis
+        user32.ShowWindow(hwnd, 0 if hide else 5)
+        return not hide
+    except Exception:
+        return False
+
+
+def _render_obs_overlay_html(expected_token: str) -> str:
+    return f"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><style>
+body {{ margin:0; padding:8px; background:transparent; font-family:'Segoe UI',monospace; overflow:hidden; }}
+.box {{ display:inline-flex; align-items:center; gap:10px; background:rgba(10,12,18,0.82); border:1px solid rgba(74,222,128,0.45); border-radius:8px; padding:8px 14px; color:#fff; box-shadow:0 4px 16px rgba(0,0,0,0.45); }}
+.dot {{ width:9px; height:9px; border-radius:50%; background:#4ade80; box-shadow:0 0 8px #4ade80; }}
+.title {{ font-weight:900; font-size:12px; letter-spacing:0.06em; color:#9ca3af; }}
+.ping {{ font-weight:900; font-size:18px; color:#4ade80; }}
+.meta {{ font-size:11px; color:#cbd5e1; }}
+</style></head><body>
+<div class="box"><span id="dot" class="dot"></span><div><div class="title">PATHFINDER v{APP_VERSION}</div><div class="meta" id="meta">Connecting...</div></div><div class="ping" id="ping">--ms</div></div>
+<script>
+const TOK = "{expected_token}";
+async function tick() {{
+  try {{
+    const r = await fetch("/status", {{ headers: {{ "Authorization": "Bearer " + TOK }} }});
+    const d = (await r.json()).status || {{}};
+    const vp = d.vvo_probe || {{}};
+    const p = vp.compare_ping_ms != null ? vp.compare_ping_ms : vp.ping_ms;
+    const pEl = document.getElementById("ping");
+    pEl.textContent = p != null ? p + "ms" : "--ms";
+    pEl.style.color = p != null && p < 48 ? "#4ade80" : (p != null && p <= 115 ? "#facc15" : "#f87171");
+    const dot = document.getElementById("dot");
+    dot.style.background = d.global_enabled ? "#4ade80" : "#facc15";
+    const ac = (d.ac_status || {{}}).detected ? "AC OK" : "WAIT AC";
+    document.getElementById("meta").textContent = (d.global_enabled ? (d.ban_mode || "drop").toUpperCase() : "0ms OFF") + (d.strict_whitelist ? " • STRICT" : "") + " • " + ac;
+  }} catch (e) {{}}
+}}
+tick(); setInterval(tick, 1500);
+</script></body></html>"""
+
+
+def _render_api_docs_html() -> str:
+    return f"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><title>PATHFINDER Local API Docs</title><style>
+body {{ background:#0d0f14; color:#e5e7eb; font-family:monospace; padding:24px; max-width:860px; margin:0 auto; line-height:1.6; }}
+h1 {{ color:#4ade80; }} code {{ background:#181c26; padding:2px 6px; border-radius:4px; color:#93c5fd; }}
+.ep {{ background:#13161f; border:1px solid #252a38; border-radius:6px; padding:10px 14px; margin-bottom:10px; }}
+.m {{ font-weight:900; color:#facc15; margin-right:8px; }}
+</style></head><body>
+<h1>PATHFINDER v{APP_VERSION} — Local REST API</h1>
+<p>All protected routes require header <code>Authorization: Bearer &lt;auth_token&gt;</code> (from <code>config.json</code>).</p>
+<div class="ep"><span class="m">GET</span><code>/status</code> — Full live status, peers, AC wave status, VVO/NSK probe, PPS, port stats.</div>
+<div class="ep"><span class="m">GET</span><code>/obs</code> — Transparent OBS Browser Source Overlay (no auth header needed, token embedded).</div>
+<div class="ep"><span class="m">GET</span><code>/export/csv</code> — Download live telemetry peers as CSV.</div>
+<div class="ep"><span class="m">GET</span><code>/config/export</code> — Download sanitized config.json backup.</div>
+<div class="ep"><span class="m">POST</span><code>/toggle</code> — Update <code>global_enabled</code>, <code>ban_mode</code>, <code>strict_whitelist</code>, <code>dry_run</code>, <code>extra_delay_ms</code>, <code>jitter_ms</code>, <code>loss_pct</code>.</div>
+<div class="ep"><span class="m">POST</span><code>/panic</code> — Instant 0ms reset + flush (optional <code>auto_resume_min</code>).</div>
+<div class="ep"><span class="m">POST</span><code>/rules</code> — Modify <code>bypass_cities</code> / <code>delayed_cities</code> / <code>delayed_countries</code>.</div>
+<div class="ep"><span class="m">POST</span><code>/profiles</code> — Manage VDK/NSK custom profiles (<code>save</code> / <code>apply</code> / <code>delete</code>).</div>
+<div class="ep"><span class="m">POST</span><code>/trace-vvo</code> — Trigger GeoIP tracert (<code>both</code>, <code>nsk</code>, <code>custom</code> + <code>custom_ip</code>).</div>
+<div class="ep"><span class="m">POST</span><code>/benchmark-vvo</code> — Run 15-packet CQS Stress Benchmark on VVO Main/Alt + NSK.</div>
+<div class="ep"><span class="m">POST</span><code>/network-doctor</code> — Run 7-point Network Doctor self-check.</div>
+<div class="ep"><span class="m">POST</span><code>/diag/dns</code> | <code>/diag/mtu</code> | <code>/diag/bufferbloat</code> | <code>/diag/ping-race</code> — Network diagnostics.</div>
+<div class="ep"><span class="m">POST</span><code>/hotkeys</code> — Configure optional WinAPI global hotkeys.</div>
+<div class="ep"><span class="m">POST</span><code>/autostart</code> — Toggle Windows Task Scheduler autostart.</div>
+<div class="ep"><span class="m">POST</span><code>/console-toggle</code> — Hide/show the Windows console window (tray mode).</div>
+</body></html>"""
+
+
 def make_control_handler(
     engine: PolicyEngine,
     interceptor: WinDivertInterceptor,
@@ -3714,6 +3912,7 @@ def make_control_handler(
             merged["vvo_probe"] = vvo_probe.snapshot()
             merged["auto_safe"] = auto_safe.snapshot()
             merged["hotkeys"] = hotkeys.snapshot()
+            merged["autostart_enabled"] = get_autostart_enabled()
             return merged
 
         def do_GET(self) -> None:
@@ -3748,6 +3947,24 @@ def make_control_handler(
                 self.wfile.write(raw)
                 return
 
+            if path == "/obs":
+                raw = _render_obs_overlay_html(expected_token).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+
+            if path == "/api-docs":
+                raw = _render_api_docs_html().encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+
             if not self._check_auth():
                 return
             if path == "/status":
@@ -3757,6 +3974,24 @@ def make_control_handler(
                 )
             elif path == "/config/export":
                 self._send_json(200, engine.export_backup())
+            elif path == "/export/csv":
+                peers = interceptor.stats().get("telemetry_peers", [])
+                lines = ["ip,location,proto,port,verdict,action,measured_rtt_ms,hits,last_seen_ago_sec"]
+                for p in peers:
+                    loc = str(p.get("location", "")).replace(",", " ")
+                    act = str(p.get("action", "")).replace(",", " ")
+                    lines.append(
+                        f"{p.get('ip','')},{loc},{p.get('proto','')},{p.get('port',0)},"
+                        f"{p.get('verdict','')},{act},{p.get('measured_rtt_ms','')},"
+                        f"{p.get('hits',1)},{p.get('last_seen_ago_sec',0)}"
+                    )
+                raw = ("\n".join(lines) + "\n").encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/csv; charset=utf-8")
+                self.send_header("Content-Disposition", "attachment; filename=pathfinder-telemetry.csv")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
             else:
                 self._send_json(404, {"error": f"Unknown route: GET {path}"})
 
@@ -3971,6 +4206,43 @@ def make_control_handler(
                 elif path == "/config/import":
                     snap = engine.import_backup(payload)
                     self._send_json(200, {"ok": True, "status": self._full_status(snap)})
+                elif path == "/autostart":
+                    ok_as, msg_as = set_autostart_enabled(bool(payload.get("enabled", False)))
+                    self._send_json(
+                        200,
+                        {"ok": ok_as, "message": msg_as, "status": self._full_status(engine.status_snapshot())},
+                    )
+                elif path == "/console-toggle":
+                    vis = toggle_console_window(payload.get("hide"))
+                    self._send_json(200, {"ok": True, "console_visible": vis})
+                elif path == "/notify":
+                    send_windows_toast(
+                        str(payload.get("title", "PATHFINDER")),
+                        str(payload.get("message", "")),
+                    )
+                    self._send_json(200, {"ok": True})
+                elif path == "/self-update":
+                    upd = updater.snapshot()
+                    dl_url = upd.get("download_url") or upd.get("release_url")
+                    if not dl_url or requests is None:
+                        self._send_json(200, {"ok": False, "message": "No update download URL available"})
+                    else:
+                        out_dir = resolve_local_path("update_download")
+                        os.makedirs(out_dir, exist_ok=True)
+                        fname = os.path.basename(urlparse(dl_url).path) or "PathfinderRelay-update.zip"
+                        dest = os.path.join(out_dir, fname)
+                        r = requests.get(dl_url, timeout=30.0)
+                        if r.status_code == 200:
+                            with open(dest, "wb") as fh:
+                                fh.write(r.content)
+                            if os.name == "nt":
+                                try:
+                                    os.startfile(out_dir)  # type: ignore[attr-defined]
+                                except Exception:
+                                    pass
+                            self._send_json(200, {"ok": True, "saved_to": dest})
+                        else:
+                            self._send_json(200, {"ok": False, "message": f"HTTP {r.status_code}"})
                 elif path == "/update-geoip":
                     started = interceptor.resolver.update_mmdb_async()
                     self._send_json(

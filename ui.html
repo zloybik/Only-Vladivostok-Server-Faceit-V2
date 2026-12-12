@@ -1312,7 +1312,10 @@
     <!-- Update banner (shown only when a newer GitHub Release exists) -->
     <div id="updateBanner" class="update-banner">
       <span id="updateText">Update available</span>
-      <a id="updateLink" class="update-link" href="#" target="_blank" rel="noopener">Download</a>
+      <div style="display:flex; gap:5px; align-items:center;">
+        <button type="button" class="mini-btn" style="color:#111; background:#86efac; border-color:#4ade80;" onclick="runSelfUpdate()">Auto-DL</button>
+        <a id="updateLink" class="update-link" href="#" target="_blank" rel="noopener">Download</a>
+      </div>
     </div>
 
     <!-- Status strip -->
@@ -1747,6 +1750,31 @@
         <div class="row"><span class="row-sub">Held in Queue</span><span id="stHeld" class="ping-val">0</span></div>
         <div class="row"><span class="row-sub">Sockets (TCP / UDP)</span><span id="stSockets" class="ping-val">0 / 0</span></div>
         <div class="row"><span class="row-sub">GeoIP Cache</span><span id="stGeo" class="ping-val">0</span></div>
+        <div style="border-top:1px solid #252525; padding-top:6px;">
+          <div class="row-sub" style="margin-bottom:4px; font-family:monospace;">Live Packet Rate (PPS: Red=Drop, Green=Allow)</div>
+          <canvas id="ppsCanvas" width="320" height="36" style="width:100%; height:36px; background:#0e1016; border:1px solid #242834; border-radius:4px;"></canvas>
+        </div>
+        <div id="portMetaList" style="font-family:monospace; font-size:9.5px; color:#9ca3af; border-top:1px solid #252525; padding-top:6px;"></div>
+      </div>
+
+      <div class="section-title">Windows, OBS &amp; API Tools</div>
+      <div class="card">
+        <div class="row">
+          <div class="row-info">
+            <div class="row-title">Start with Windows (Task Scheduler)</div>
+            <div class="row-sub">Run automatically at logon with Admin privileges</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="autostartSwitch" onchange="toggleAutostart(this.checked)" />
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:5px;">
+          <button type="button" class="btn btn-sm" onclick="toggleConsoleVis()">Hide/Show Console</button>
+          <button type="button" class="btn btn-sm" onclick="testWindowsToast()">Test Toast</button>
+          <a class="btn btn-sm" style="text-decoration:none;" href="/obs" target="_blank" rel="noopener">🎥 OBS Overlay</a>
+          <a class="btn btn-sm" style="text-decoration:none;" href="/api-docs" target="_blank" rel="noopener">🔌 API Docs</a>
+        </div>
       </div>
     </div>
 
@@ -1796,7 +1824,11 @@
 
       <div class="section-head">
         <div class="section-title" id="tSecLive">検出されたサーバー（リアルタイム）</div>
-        <button type="button" class="mini-btn" style="color:#4ade80; border-color:#23542f;" onclick="openFullMap('live')">⛶ Live Map</button>
+        <div style="display:flex; gap:4px;">
+          <button type="button" class="mini-btn" onclick="exportTelemetryCsv()">CSV</button>
+          <button type="button" class="mini-btn" onclick="exportTelemetryJson()">JSON</button>
+          <button type="button" class="mini-btn" style="color:#4ade80; border-color:#23542f;" onclick="openFullMap('live')">⛶ Live Map</button>
+        </div>
       </div>
       <div class="card" style="padding: 6px 12px;">
         <table class="ping-table">
@@ -2413,6 +2445,9 @@
       if (window._prevSyncReady === false && isSyncReady) {
         playAlertChime("ready");
         showToast(currentLang === "ja" ? "🔔 SYNC READY — FACEIT を更新してプレイ！" : "🔔 SYNC READY — Refresh FACEIT!");
+        if (window._soundAlertsOn) {
+          api("POST", "/notify", { title: "PATHFINDER: SYNC READY", message: "FACEIT ping window refreshed — ready to queue!" }).catch(() => {});
+        }
       }
       window._prevAcDetected = !!ac.detected;
       window._prevSyncReady = isSyncReady;
@@ -2563,6 +2598,16 @@
         `${st.cached_tcp_sockets || 0} / ${st.cached_udp_sockets || 0}`;
       document.getElementById("stGeo").textContent =
         `${st.cached_ips || 0} IPs`;
+      const asSw = document.getElementById("autostartSwitch");
+      if (asSw) asSw.checked = !!st.autostart_enabled;
+      renderPpsGraph(st.pps_history || []);
+      const pmEl = document.getElementById("portMetaList");
+      if (pmEl) {
+        const pms = st.port_stats || [];
+        pmEl.innerHTML = pms.length
+          ? "UDP Ports: " + pms.map(x => `<b>:${x.port}</b> (${x.count}p / ${x.avg_bytes}B)`).join(" • ")
+          : "UDP Ports: waiting for traffic...";
+      }
 
       // Live tab
       const peers = st.telemetry_peers || [];
@@ -5373,6 +5418,82 @@
       } catch (e) {
         showToast("Hotkey error: " + e.message);
       }
+    }
+
+    function renderPpsGraph(hist) {
+      const c = document.getElementById("ppsCanvas");
+      if (!c) return;
+      const ctx = c.getContext("2d");
+      const W = c.width, H = c.height;
+      ctx.clearRect(0, 0, W, H);
+      if (!hist.length) return;
+      const maxP = Math.max(5, ...hist.map(h => (h.drop || 0) + (h.allow || 0)));
+      const bw = Math.max(4, Math.floor((W - 8) / Math.max(1, hist.length)) - 2);
+      hist.forEach((h, i) => {
+        const x = 4 + i * (bw + 2);
+        const hDrop = Math.round(((h.drop || 0) / maxP) * (H - 6));
+        const hAllow = Math.round(((h.allow || 0) / maxP) * (H - 6));
+        if (hAllow > 0) {
+          ctx.fillStyle = "#4ade80";
+          ctx.fillRect(x, H - 3 - hAllow, bw, hAllow);
+        }
+        if (hDrop > 0) {
+          ctx.fillStyle = "#f87171";
+          ctx.fillRect(x, H - 3 - hAllow - hDrop, bw, hDrop);
+        }
+      });
+    }
+
+    async function toggleAutostart(enabled) {
+      try {
+        const res = await api("POST", "/autostart", { enabled });
+        render(res.status);
+        showToast(res.ok ? (enabled ? "Autostart enabled!" : "Autostart removed") : ("Autostart error: " + res.message));
+      } catch (e) {
+        showToast("Autostart error: " + e.message);
+      }
+    }
+
+    async function toggleConsoleVis() {
+      const res = await api("POST", "/console-toggle", {});
+      showToast(res.console_visible ? "Console window shown" : "Console window hidden (background)");
+    }
+
+    async function testWindowsToast() {
+      await api("POST", "/notify", { title: "PATHFINDER", message: "Windows Toast notification is working!" });
+      showToast("Sent Windows notification");
+    }
+
+    async function runSelfUpdate() {
+      showToast("Downloading latest release ZIP...");
+      try {
+        const res = await api("POST", "/self-update", {});
+        showToast(res.ok ? "Downloaded update & opened folder!" : ("Update failed: " + (res.message || "error")));
+      } catch (e) {
+        showToast("Update error: " + e.message);
+      }
+    }
+
+    async function exportTelemetryCsv() {
+      const res = await fetch("/export/csv", { headers: { "Authorization": "Bearer " + AUTH_TOKEN } });
+      const txt = await res.text();
+      const blob = new Blob([txt], { type: "text/csv" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = "pathfinder-telemetry.csv";
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast("Exported telemetry CSV!");
+    }
+
+    function exportTelemetryJson() {
+      const blob = new Blob([JSON.stringify(latestStatus?.telemetry_peers || [], null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = "pathfinder-telemetry.json";
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast("Exported telemetry JSON!");
     }
 
     async function toggleAutoSafe(enabled) {
