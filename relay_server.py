@@ -3480,6 +3480,88 @@ def make_control_handler(
                         200,
                         {"ok": True, "status": self._full_status(engine.status_snapshot())},
                     )
+                elif path == "/network-doctor":
+                    dns_stats = vvo_probe._run_ping_stats("1.1.1.1", count=2)
+                    dns_ms = dns_stats.get("ping_ms")
+                    st_full = self._full_status(engine.status_snapshot())
+                    ac_proc = interceptor.socket_mapper.is_process_running("faceitservice.exe")
+                    ac_wave = bool(st_full.get("ac_status", {}).get("detected"))
+                    vp_snap = st_full.get("vvo_probe", {})
+                    vvo_ms = vp_snap.get("ping_ms")
+                    vvo_tier = vp_snap.get("tier", "checking")
+                    el_run = bool(st_full.get("exitlag_running"))
+                    mmdb_ok = bool(interceptor.resolver.mmdb_loaded)
+                    wd_ok = interceptor._handle is not None
+                    adm_ok = is_windows_admin()
+
+                    checks = [
+                        {
+                            "id": "admin",
+                            "status": "ok" if adm_ok else "fail",
+                            "label": "Administrator & WinDivert",
+                            "detail": "Driver active" if (adm_ok and wd_ok) else "Run as Administrator",
+                        },
+                        {
+                            "id": "mmdb",
+                            "status": "ok" if mmdb_ok else "warn",
+                            "label": "Offline GeoIP DB",
+                            "detail": f"READY ({interceptor.resolver.mmdb_build_date})" if mmdb_ok else "HTTP fallback only (click Update DB)",
+                        },
+                        {
+                            "id": "dns",
+                            "status": "ok" if (dns_ms is not None and dns_ms < 80) else ("warn" if dns_ms is not None else "fail"),
+                            "label": "Internet / DNS (1.1.1.1)",
+                            "detail": f"{dns_ms}ms (UDP 53 protected)" if dns_ms is not None else "No ICMP reply",
+                        },
+                        {
+                            "id": "ac",
+                            "status": "ok" if (ac_proc and ac_wave) else ("warn" if ac_proc else "fail"),
+                            "label": "FACEIT Anti-Cheat",
+                            "detail": (
+                                "Running & UDP 27015 waves detected"
+                                if (ac_proc and ac_wave)
+                                else ("Running, waiting for ping wave (restart AC once)" if ac_proc else "Not running — start FACEIT AC")
+                            ),
+                        },
+                        {
+                            "id": "vvo",
+                            "status": "ok" if vvo_tier == "direct" else ("warn" if vvo_tier in ("normal", "checking") else "fail"),
+                            "label": "Vladivostok Route",
+                            "detail": (
+                                f"{vvo_ms}ms (Direct subsea)"
+                                if vvo_tier == "direct"
+                                else (
+                                    f"{vvo_ms}ms (ExitLag ON — check RU Khabarovsk route!)"
+                                    if (el_run and vvo_tier == "detour")
+                                    else (f"{vvo_ms}ms ({vvo_tier})" if vvo_ms is not None else "Checking...")
+                                )
+                            ),
+                        },
+                        {
+                            "id": "filter",
+                            "status": "ok" if engine.global_enabled else "warn",
+                            "label": "Filter Engine",
+                            "detail": (
+                                f"ACTIVE ({engine.ban_mode.upper()}, Strict={'ON' if engine.strict_whitelist else 'OFF'})"
+                                if engine.global_enabled
+                                else "PAUSED (0ms — all servers pass)"
+                            ),
+                        },
+                    ]
+                    fails = sum(1 for c in checks if c["status"] == "fail")
+                    warns = sum(1 for c in checks if c["status"] == "warn")
+                    grade = "S" if (fails == 0 and warns == 0) else ("A" if fails == 0 else ("B" if fails == 1 else "C"))
+                    self._send_json(
+                        200,
+                        {
+                            "ok": True,
+                            "doctor": {
+                                "grade": grade,
+                                "checked_at": time.strftime("%H:%M:%S"),
+                                "checks": checks,
+                            },
+                        },
+                    )
                 elif path == "/update-geoip":
                     started = interceptor.resolver.update_mmdb_async()
                     self._send_json(

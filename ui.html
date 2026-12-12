@@ -923,6 +923,54 @@
     .bench-grade.S, .bench-grade.A { background: #143321; color: #4ade80; }
     .bench-grade.B { background: #2f2411; color: #facc15; }
     .bench-grade.C, .bench-grade.D { background: #361717; color: #f87171; }
+    .profile-bar {
+      display: flex;
+      gap: 5px;
+      margin-bottom: 8px;
+    }
+    .profile-btn {
+      flex: 1;
+      background: #171a23;
+      border: 1px solid #2e3444;
+      border-radius: 5px;
+      color: #d1d5db;
+      font-family: monospace;
+      font-size: 10px;
+      font-weight: 800;
+      padding: 6px 4px;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .profile-btn:hover { border-color: #666; color: #fff; background: #222634; }
+    .sync-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      border-top: 1px solid #252525;
+      padding-top: 8px;
+    }
+    .doctor-box {
+      display: none;
+      background: #111319;
+      border: 1px solid #2a2f3d;
+      border-radius: 6px;
+      padding: 9px 10px;
+      margin-top: -4px;
+      margin-bottom: 10px;
+    }
+    .doctor-box.open { display: block; }
+    .doctor-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      padding: 4px 0;
+      border-bottom: 1px solid #1e222e;
+      font-family: monospace;
+      font-size: 10px;
+    }
+    .doctor-row:last-child { border-bottom: none; }
 
     /* Region & Ping tables */
     .ping-table {
@@ -1274,6 +1322,16 @@
         <button type="button" class="btn btn-sm" onclick="closeBenchBox()">×</button>
       </div>
     </div>
+    <div id="doctorBox" class="doctor-box">
+      <div class="bench-head">
+        <span>🩺 NETWORK DOCTOR</span>
+        <div style="display:flex; align-items:center; gap:6px;">
+          <span id="doctorGrade" class="bench-grade S">--</span>
+          <button type="button" class="mini-btn" onclick="closeDoctorBox()">×</button>
+        </div>
+      </div>
+      <div id="doctorRows"></div>
+    </div>
     <div id="traceBox" class="trace-box">
       <div id="traceSummary" class="trace-summary"></div>
       <div id="traceCompare" class="trace-compare"></div>
@@ -1307,6 +1365,11 @@
     <!-- TAB 1: SERVERS -->
     <div class="tab-pane active" id="tab-servers">
       <div class="section-title" id="tSecPriority">サーバー選択</div>
+      <div class="profile-bar">
+        <button type="button" class="profile-btn" onclick="applyQuickProfile('vdk')">⚡ VDK Only</button>
+        <button type="button" class="profile-btn" onclick="applyQuickProfile('both')">🌏 VDK + NSK</button>
+        <button type="button" class="profile-btn" onclick="applyQuickProfile('monitor')">🛡️ Monitor 0ms</button>
+      </div>
       <div class="card">
         <div class="row">
           <div class="row-info">
@@ -1356,6 +1419,13 @@
           <div class="mode-switch">
             <button type="button" id="btnModeDelay" class="mode-btn" onclick="setBanMode('delay')">DELAY (+1000ms)</button>
             <button type="button" id="btnModeDrop" class="mode-btn" onclick="setBanMode('drop')">DROP (100% loss)</button>
+          </div>
+        </div>
+        <div class="sync-row">
+          <span class="row-sub" style="font-family:monospace;">Party Sync (PF2)</span>
+          <div style="display:flex; gap:5px;">
+            <button type="button" class="mini-btn" style="color:#93c5fd; border-color:#274472;" onclick="copyPartySyncCode()">Copy Code</button>
+            <button type="button" class="mini-btn" onclick="importPartySyncCode()">Import</button>
           </div>
         </div>
       </div>
@@ -1612,6 +1682,7 @@
       <div style="display:flex; align-items:center; gap:5px;">
         <span id="footerMmdb">MMDB: loading...</span>
         <button type="button" id="btnUpdateDb" class="mini-btn" onclick="updateGeoDb()">Update DB</button>
+        <button type="button" id="btnDoctor" class="mini-btn" style="color:#4ade80; border-color:#23542f;" title="Run 1-click Network Doctor self-check" onclick="runNetworkDoctor()">Doctor</button>
         <button type="button" id="btnCopyDebug" class="mini-btn" title="Copy diagnostic report for bug reports" onclick="copyDebugInfo()">Debug</button>
       </div>
       <a id="footerRepo" href="https://github.com/zloybik/Only-Vladivostok-Server-Faceit-V2" target="_blank" rel="noopener">v2.0.4-beta | GitHub</a>
@@ -4895,6 +4966,121 @@
       await toggleAllowVladivostok(true);
       await toggleAllowNovosibirsk(mode === "both");
       showToast(mode === "both" ? "Applied: VDK + NSK Allowed" : "Applied: VDK Only Allowed");
+    }
+
+    async function applyQuickProfile(profile) {
+      try {
+        if (profile === "monitor") {
+          const res = await api("POST", "/toggle", { global_enabled: false, save: true });
+          render(res.status);
+          showToast("Profile: Monitor 0ms (filter paused)");
+          return;
+        }
+        await toggleAllowVladivostok(true);
+        await toggleAllowNovosibirsk(profile === "both");
+        const res = await api("POST", "/toggle", {
+          global_enabled: true,
+          ban_mode: "drop",
+          strict_whitelist: profile === "vdk",
+          save: true
+        });
+        render(res.status);
+        showToast(profile === "vdk" ? "Profile: VDK Only (DROP + Strict)" : "Profile: VDK + NSK (DROP)");
+      } catch (e) {
+        showToast("Profile error: " + e.message);
+      }
+    }
+
+    async function copyPartySyncCode() {
+      const st = latestStatus || {};
+      const byp = lowerSet(st.bypass_cities);
+      const del = lowerSet(st.delayed_rules?.cities);
+      const strict = !!st.strict_whitelist;
+      const vOk = byp.has("vladivostok") || (!del.has("vladivostok") && !strict);
+      const nOk = byp.has("novosibirsk") || (!del.has("novosibirsk") && !strict);
+      const modeTok = (st.ban_mode || "drop") === "drop" ? "DROP" : `DEL${st.extra_delay_ms || 1000}`;
+      const code = `PF2-V${vOk ? 1 : 0}-N${nOk ? 1 : 0}-${modeTok}-S${strict ? 1 : 0}`;
+      try {
+        await navigator.clipboard.writeText(code);
+      } catch (e) {
+        const ta = document.createElement("textarea");
+        ta.value = code;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+      }
+      showToast(`Copied Sync Code: ${code}`);
+    }
+
+    async function importPartySyncCode() {
+      const raw = window.prompt(
+        currentLang === "ja"
+          ? "フレンドの同期コード（例: PF2-V1-N0-DROP-S1）を入力:"
+          : "Paste friend's Party Sync Code (e.g. PF2-V1-N0-DROP-S1):"
+      );
+      if (!raw) return;
+      const m = raw.trim().toUpperCase().match(/^PF2-V([01])-N([01])-(DROP|DEL\d+)-S([01])$/);
+      if (!m) {
+        showToast(currentLang === "ja" ? "無効なコード形式です" : "Invalid PF2 sync code format");
+        return;
+      }
+      const vAllow = m[1] === "1";
+      const nAllow = m[2] === "1";
+      const isDrop = m[3] === "DROP";
+      const delayMs = isDrop ? 1000 : Math.max(0, parseInt(m[3].slice(3), 10) || 1000);
+      const strict = m[4] === "1";
+      try {
+        await toggleAllowVladivostok(vAllow);
+        await toggleAllowNovosibirsk(nAllow);
+        const res = await api("POST", "/toggle", {
+          global_enabled: true,
+          ban_mode: isDrop ? "drop" : "delay",
+          extra_delay_ms: delayMs,
+          strict_whitelist: strict,
+          save: true
+        });
+        render(res.status);
+        showToast(`Synced: ${raw.trim().toUpperCase()}`);
+      } catch (e) {
+        showToast("Sync error: " + e.message);
+      }
+    }
+
+    function closeDoctorBox() {
+      document.getElementById("doctorBox").classList.remove("open");
+    }
+
+    async function runNetworkDoctor() {
+      const box = document.getElementById("doctorBox");
+      const rows = document.getElementById("doctorRows");
+      const gradeEl = document.getElementById("doctorGrade");
+      box.classList.add("open");
+      gradeEl.className = "bench-grade B";
+      gradeEl.textContent = "...";
+      rows.innerHTML = `<div class="doctor-row" style="color:#facc15;">Running diagnostics (WinDivert, GeoIP, DNS, AC, VVO)...</div>`;
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      try {
+        const res = await api("POST", "/network-doctor", {});
+        const doc = res.doctor || {};
+        const g = doc.grade || "C";
+        gradeEl.className = `bench-grade ${g}`;
+        gradeEl.textContent = `GRADE ${g}`;
+        rows.innerHTML = (doc.checks || []).map(c => {
+          const ico = c.status === "ok" ? "✅" : (c.status === "warn" ? "⚠" : "❌");
+          const col = c.status === "ok" ? "#86efac" : (c.status === "warn" ? "#fde68a" : "#fca5a5");
+          return `
+            <div class="doctor-row">
+              <span style="color:#e5e7eb; font-weight:700;">${ico} ${c.label}</span>
+              <span style="color:${col}; text-align:right;">${c.detail}</span>
+            </div>
+          `;
+        }).join("");
+      } catch (e) {
+        gradeEl.className = "bench-grade D";
+        gradeEl.textContent = "ERR";
+        rows.innerHTML = `<div class="doctor-row" style="color:#f87171;">Error: ${e.message}</div>`;
+      }
     }
 
     async function toggleStrictWhitelist(enabled) {
