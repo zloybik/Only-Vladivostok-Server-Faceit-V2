@@ -820,6 +820,55 @@
       line-height: 1.35;
       text-align: right;
     }
+    .party-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      cursor: pointer;
+      user-select: none;
+    }
+    .party-body {
+      display: none;
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px solid #252525;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .party-body.open { display: flex; }
+    .party-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+    }
+    .party-cell {
+      background: #14161d;
+      border: 1px solid #262a36;
+      border-radius: 5px;
+      padding: 6px 8px;
+      font-family: monospace;
+      font-size: 10px;
+    }
+    .party-cell-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 3px;
+      font-weight: 800;
+      color: #e5e7eb;
+    }
+    .party-verdict {
+      font-size: 10.5px;
+      line-height: 1.4;
+      padding: 6px 8px;
+      border-radius: 5px;
+      background: #151822;
+      border-left: 2px solid #60a5fa;
+      color: #d4d4d8;
+    }
+    .party-verdict.good { border-left-color: var(--green); color: #bbf7d0; }
+    .party-verdict.warn { border-left-color: var(--yellow); color: #fef08a; }
+    .party-verdict.bad { border-left-color: var(--red); color: #fecaca; }
 
     /* Region & Ping tables */
     .ping-table {
@@ -1240,6 +1289,42 @@
         </div>
       </div>
 
+      <!-- Party Ping Advisor (collapsible) -->
+      <div class="card" style="padding: 9px 11px;">
+        <div class="party-head" onclick="togglePartyAdvisor()">
+          <div class="row-title" style="font-size:11.5px;">
+            <span id="tPartyTitle">パーティPing診断 (フレンドと組む時)</span>
+          </div>
+          <span id="partyChevron" style="color:#888; font-family:monospace; font-size:11px;">▼</span>
+        </div>
+        <div id="partyBody" class="party-body">
+          <div class="row">
+            <span class="row-sub" id="tPartyFriendLbl" style="white-space:nowrap;">フレンド地域</span>
+            <select id="partyFriendCity" class="select-input" style="flex:1;" onchange="renderPartyAdvisor()">
+              <option value="tokyo">Tokyo / Osaka (JP)</option>
+              <option value="sapporo">Sapporo (JP)</option>
+              <option value="seoul">Seoul (KR)</option>
+              <option value="vvo">Vladivostok (RU)</option>
+              <option value="khv">Khabarovsk (RU)</option>
+              <option value="nsk">Novosibirsk (RU)</option>
+              <option value="ekb">Yekaterinburg (RU)</option>
+              <option value="mow">Moscow (RU)</option>
+              <option value="ala">Almaty / Astana (KZ)</option>
+              <option value="eu">Europe (DE / SE)</option>
+            </select>
+          </div>
+          <div class="party-grid">
+            <div class="party-cell" id="partyVvoCell"></div>
+            <div class="party-cell" id="partyNskCell"></div>
+          </div>
+          <div id="partyVerdict" class="party-verdict"></div>
+          <div class="row" style="gap:6px;">
+            <button type="button" class="btn btn-sm" style="flex:1;" id="btnPartyApplyVvo" onclick="applyPartyPreset('vvo')">VDK のみ許可</button>
+            <button type="button" class="btn btn-sm" style="flex:1;" id="btnPartyApplyBoth" onclick="applyPartyPreset('both')">VDK + NSK 許可</button>
+          </div>
+        </div>
+      </div>
+
       <div class="section-head">
         <div class="section-title" id="tSecRegions">固定BANリージョン（VDK / NSK 以外）</div>
         <span class="badge-locked" id="tLockedBadge">LOCKED</span>
@@ -1530,6 +1615,10 @@
         btnCopyIsp: "ISP報告文",
         btnRetrace: "再計測",
         btnSavePng: "PNG保存",
+        partyTitle: "パーティPing診断 (フレンドと組む時)",
+        partyFriendLbl: "フレンド地域",
+        partyBtnVvo: "VDK のみ許可",
+        partyBtnBoth: "VDK + NSK 許可",
         traceNodeNote: "ℹ 実際の試合中のPingは Alt (5.101.218.160) に近くなります。Main (5.101.218.35) は FACEIT が事前Ping測定に使うサーバーです。（両方の結果をセッション中保存・クリックで比較）"
       },
       en: {
@@ -1591,6 +1680,10 @@
         btnCopyIsp: "ISP Report",
         btnRetrace: "Re-trace",
         btnSavePng: "Map PNG",
+        partyTitle: "Party Ping Advisor (Queueing with Friends)",
+        partyFriendLbl: "Friend Region",
+        partyBtnVvo: "Allow VDK Only",
+        partyBtnBoth: "Allow VDK + NSK",
         traceNodeNote: "ℹ Your in-game ping will be close to Alt (5.101.218.160). Main (5.101.218.35) is what FACEIT uses for pre-match ping checks. (Both routes are saved for this session; click to compare)"
       }
     };
@@ -1656,7 +1749,12 @@
       document.getElementById("btnCopyIsp").textContent = t.btnCopyIsp;
       document.getElementById("btnRetraceVvo").textContent = t.btnRetrace;
       document.getElementById("btnSaveMapPng").textContent = t.btnSavePng;
+      document.getElementById("tPartyTitle").textContent = t.partyTitle;
+      document.getElementById("tPartyFriendLbl").textContent = t.partyFriendLbl;
+      document.getElementById("btnPartyApplyVvo").textContent = t.partyBtnVvo;
+      document.getElementById("btnPartyApplyBoth").textContent = t.partyBtnBoth;
       document.getElementById("traceNodeNote").textContent = t.traceNodeNote;
+      renderPartyAdvisor();
       if (latestStatus) render(latestStatus);
     }
 
@@ -1764,6 +1862,7 @@
 
       // Live Ping Sparkline (VVO + NSK stability graph)
       renderVvoSparkline(vp.history || [], tier);
+      renderPartyAdvisor();
 
       // Tracert panel (session-cached Main + Alt + separate NSK)
       const tBtn = document.getElementById("btnTraceVvo");
@@ -4109,6 +4208,92 @@
         render(res.status);
         showToast(`Vladivostok -> BAN +${res.status.extra_delay_ms}ms`);
       }
+    }
+
+    const PARTY_PRESETS = {
+      tokyo:   { name: "Tokyo / Osaka", vvo: 26,  nsk: 92 },
+      sapporo: { name: "Sapporo",       vvo: 18,  nsk: 86 },
+      seoul:   { name: "Seoul",         vvo: 32,  nsk: 98 },
+      vvo:     { name: "Vladivostok",   vvo: 8,   nsk: 76 },
+      khv:     { name: "Khabarovsk",    vvo: 16,  nsk: 68 },
+      nsk:     { name: "Novosibirsk",   vvo: 76,  nsk: 10 },
+      ekb:     { name: "Yekaterinburg", vvo: 98,  nsk: 34 },
+      mow:     { name: "Moscow",        vvo: 122, nsk: 52 },
+      ala:     { name: "Almaty/Astana", vvo: 105, nsk: 38 },
+      eu:      { name: "Europe (DE/SE)",vvo: 155, nsk: 86 }
+    };
+
+    function togglePartyAdvisor() {
+      const body = document.getElementById("partyBody");
+      const ch = document.getElementById("partyChevron");
+      const isOpen = body.classList.toggle("open");
+      ch.textContent = isOpen ? "▲" : "▼";
+      if (isOpen) renderPartyAdvisor();
+    }
+
+    function renderPartyAdvisor() {
+      const sel = document.getElementById("partyFriendCity");
+      if (!sel) return;
+      const f = PARTY_PRESETS[sel.value] || PARTY_PRESETS.tokyo;
+      const vp = latestStatus?.vvo_probe || {};
+      const myVvo = vp.compare_ping_ms != null ? vp.compare_ping_ms : vp.ping_ms;
+      const myNsk = vp.nsk_ping_ms;
+
+      const calcParty = (me, fr) => {
+        if (me == null) return { maxP: fr, tier: "warn", badge: "CHECK", cls: "neutral" };
+        const maxP = Math.max(me, fr);
+        if (maxP <= 65) return { maxP, tier: "good", badge: "BEST", cls: "exempt" };
+        if (maxP <= 118) return { maxP, tier: "warn", badge: "POSSIBLE", cls: "neutral" };
+        return { maxP, tier: "bad", badge: "OOB RISK", cls: "penalized" };
+      };
+
+      const vRes = calcParty(myVvo, f.vvo);
+      const nRes = calcParty(myNsk, f.nsk);
+
+      document.getElementById("partyVvoCell").innerHTML =
+        `<div class="party-cell-head"><span>Vladivostok</span><span class="ping-badge ${vRes.cls}">${vRes.badge}</span></div>` +
+        `<div style="color:#9ca3af;">You: <b style="color:#fff;">${myVvo != null ? myVvo + "ms" : "--"}</b> | Friend: <b style="color:#fff;">~${f.vvo}ms</b></div>` +
+        `<div style="color:#9ca3af;">Party max: <b style="color:${vRes.tier === "good" ? "var(--green)" : (vRes.tier === "warn" ? "var(--yellow)" : "var(--red)")};">${vRes.maxP}ms</b></div>`;
+
+      document.getElementById("partyNskCell").innerHTML =
+        `<div class="party-cell-head"><span>Novosibirsk</span><span class="ping-badge ${nRes.cls}">${nRes.badge}</span></div>` +
+        `<div style="color:#9ca3af;">You: <b style="color:#fff;">${myNsk != null ? myNsk + "ms" : "--"}</b> | Friend: <b style="color:#fff;">~${f.nsk}ms</b></div>` +
+        `<div style="color:#9ca3af;">Party max: <b style="color:${nRes.tier === "good" ? "var(--green)" : (nRes.tier === "warn" ? "var(--yellow)" : "var(--red)")};">${nRes.maxP}ms</b></div>`;
+
+      const vEl = document.getElementById("partyVerdict");
+      const ja = currentLang === "ja";
+      if (myVvo != null && myVvo >= 130 && f.vvo <= 45) {
+        vEl.className = "party-verdict bad";
+        vEl.textContent = ja
+          ? `あなたの VVO 回線が迂回中 (${myVvo}ms) です。ExitLag（RU Khabarovsk）で改善するか、NSK を許可してパーティを組んでください。`
+          : `Your VVO route is detouring (${myVvo}ms). Use ExitLag (RU Khabarovsk) to drop your ping, or allow Novosibirsk for this party.`;
+      } else if (vRes.tier === "good") {
+        vEl.className = "party-verdict good";
+        vEl.textContent = ja
+          ? `ウラジオストク固定がベスト！2人とも低Pingで BEST_MATCH に入ります。`
+          : `Vladivostok-only is ideal! Both players stay well inside BEST_MATCH.`;
+      } else if (nRes.maxP < vRes.maxP && nRes.tier !== "bad") {
+        vEl.className = "party-verdict warn";
+        vEl.textContent = ja
+          ? `フレンドが ${f.name} のため、ノボシビルスクも許可（VDK + NSK）するとマッチングしやすくなります。`
+          : `Since your friend is in ${f.name}, allowing both VDK + NSK gives the best party balance (${nRes.maxP}ms max on NSK).`;
+      } else if (vRes.tier === "warn") {
+        vEl.className = "party-verdict warn";
+        vEl.textContent = ja
+          ? `VDK は POSSIBLE 圏内（最大 ${vRes.maxP}ms）。待ち時間を短くしたい場合は NSK も許可がおすすめ。`
+          : `VDK is in POSSIBLE range (${vRes.maxP}ms max). Enable NSK too if queue times are slow.`;
+      } else {
+        vEl.className = "party-verdict bad";
+        vEl.textContent = ja
+          ? `両サーバーとも最大 ${Math.min(vRes.maxP, nRes.maxP)}ms 以上で OUT_OF_BOUNDS になりやすいです。ExitLag の併用を推奨します。`
+          : `High party ping (${Math.min(vRes.maxP, nRes.maxP)}ms+ max) risks OUT_OF_BOUNDS on both servers. Use ExitLag on the slower side.`;
+      }
+    }
+
+    async function applyPartyPreset(mode) {
+      await toggleAllowVladivostok(true);
+      await toggleAllowNovosibirsk(mode === "both");
+      showToast(mode === "both" ? "Applied: VDK + NSK Allowed" : "Applied: VDK Only Allowed");
     }
 
     async function toggleStrictWhitelist(enabled) {
