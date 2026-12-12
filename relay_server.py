@@ -1324,8 +1324,10 @@ class PolicyEngine:
 
         self.global_enabled: bool = True
         self.ban_mode: str = "delay"  # "delay" or "drop"
+        self.strict_whitelist: bool = False
         self.extra_delay_ms: int = 1000
         self.delay_direction: str = "outbound"
+        self.rules_changed_ts: float = time.monotonic()
 
         self.bypass_cities: Set[str] = set()
         self.bypass_networks: List[ipaddress.IPv4Network] = []
@@ -1368,6 +1370,7 @@ class PolicyEngine:
             if bmode not in ("delay", "drop"):
                 bmode = "delay"
             self.ban_mode = bmode
+            self.strict_whitelist = bool(delay_cfg.get("strict_whitelist", False))
             self.extra_delay_ms = max(0, int(delay_cfg.get("extra_delay_ms", 1000)))
             direction = str(delay_cfg.get("delay_direction", "outbound")).lower()
             if direction not in ("split", "outbound", "inbound"):
@@ -1444,6 +1447,9 @@ class PolicyEngine:
             if matched_reason is None and country_l and country_l in self.delayed_countries:
                 matched_reason = f"country:{geo.country}"
 
+            if matched_reason is None and self.strict_whitelist and proto == "UDP":
+                matched_reason = "strict:whitelist"
+
             if matched_reason is not None:
                 if self.ban_mode == "drop":
                     return 0, "drop", f"DROP 100% ({matched_reason})"
@@ -1495,6 +1501,12 @@ class PolicyEngine:
                     should_flush = True
                 delay_cfg["ban_mode"] = new_mode
 
+            if "strict_whitelist" in payload:
+                new_strict = bool(payload["strict_whitelist"])
+                if new_strict != self.strict_whitelist:
+                    should_flush = True
+                delay_cfg["strict_whitelist"] = new_strict
+
             if "extra_delay_ms" in payload:
                 new_ms = max(0, int(payload["extra_delay_ms"]))
                 if new_ms < self.extra_delay_ms or new_ms == 0:
@@ -1507,6 +1519,7 @@ class PolicyEngine:
                     raise ValueError("delay_direction must be 'split', 'outbound', or 'inbound'")
                 delay_cfg["delay_direction"] = direction
 
+            self.rules_changed_ts = time.monotonic()
             self._rebuild()
             if payload.get("save"):
                 self.save_to_disk()
@@ -1565,6 +1578,7 @@ class PolicyEngine:
             elif target == "delayed_ips":
                 delayed_cfg["ips"] = updated
 
+            self.rules_changed_ts = time.monotonic()
             self._rebuild()
             if payload.get("save"):
                 self.save_to_disk()
@@ -1582,6 +1596,7 @@ class PolicyEngine:
                 self.config["bypass_ips"] = list(payload["bypass_ips"])
             if "delayed_rules" in payload and isinstance(payload["delayed_rules"], dict):
                 self.config["delayed_rules"] = copy.deepcopy(payload["delayed_rules"])
+            self.rules_changed_ts = time.monotonic()
             self._rebuild()
             if payload.get("save"):
                 self.save_to_disk()
@@ -1661,8 +1676,12 @@ class PolicyEngine:
             return {
                 "global_enabled": self.global_enabled,
                 "ban_mode": self.ban_mode,
+                "strict_whitelist": self.strict_whitelist,
                 "extra_delay_ms": self.extra_delay_ms,
                 "delay_direction": self.delay_direction,
+                "rules_changed_ago_sec": round(
+                    max(0.0, time.monotonic() - self.rules_changed_ts), 1
+                ),
                 "bypass_cities": list(self.config.get("bypass_cities", [])),
                 "bypass_ips": list(self.config.get("bypass_ips", [])),
                 "delayed_rules": {
@@ -1811,12 +1830,16 @@ class WinDivertInterceptor:
         self._seen_lock = threading.Lock()
         self._logged_state: Dict[str, Tuple[str, str, str]] = {}
         self._outbound_probe_ts: Dict[str, float] = {}
+        self._last_peer_pkt_ts: Dict[str, float] = {}
+        self._burst_cooldown_until: Dict[str, float] = {}
         self._measured_rtt_ms: Dict[str, float] = {}
         self._peer_telemetry: Dict[str, Dict[str, Any]] = {}
         self._packets_total = 0
         self._packets_delayed = 0
         self._packets_dropped = 0
         self._packets_bypassed_process = 0
+        self._last_ac_wave_ts: float = 0.0
+        self._ac_wave_count: int = 0
 
         self.delay_queue = PacketDelayQueue(
             send_fn=self._safe_send, max_held_packets=self.max_held_packets
@@ -1837,33 +1860,59 @@ class WinDivertInterceptor:
         is_outbound: bool,
         geo: Optional[GeoInfo],
         real_delay_ms: int,
+        verdict: str = "pass",
+        action: str = "PASS 0 ms",
+        proto: str = "UDP",
+        port: int = 0,
     ) -> Optional[float]:
         """Passive RTT estimator for telemetry/logs only (never affects real delay)."""
         now = time.monotonic()
         measured: Optional[float] = None
         with self._seen_lock:
+            last_pkt = self._last_peer_pkt_ts.get(ip_str, 0.0)
+            self._last_peer_pkt_ts[ip_str] = now
+
             if is_outbound:
-                if ip_str not in self._outbound_probe_ts:
+                # Only arm RTT timer on the first packet of a fresh burst (no in-flight packets)
+                # so overlapping UDP probe bursts never produce fake RTT % interval artifacts.
+                pending_ts = self._outbound_probe_ts.get(ip_str)
+                if pending_ts is not None and (now - pending_ts) > 3.0:
+                    self._outbound_probe_ts.pop(ip_str, None)
+                    pending_ts = None
+                if (
+                    verdict != "drop"
+                    and pending_ts is None
+                    and now >= self._burst_cooldown_until.get(ip_str, 0.0)
+                    and (now - last_pkt) >= 1.5
+                ):
                     self._outbound_probe_ts[ip_str] = now
                 measured = self._measured_rtt_ms.get(ip_str)
             else:
                 sent_ts = self._outbound_probe_ts.pop(ip_str, None)
                 if sent_ts is not None:
                     sample_ms = (now - sent_ts) * 1000.0
-                    if 0.1 <= sample_ms <= 10000.0:
+                    if 1.0 <= sample_ms <= 3000.0:
                         prev = self._measured_rtt_ms.get(ip_str)
                         measured = (
                             sample_ms
                             if prev is None
-                            else (prev * 0.7 + sample_ms * 0.3)
+                            else (prev * 0.5 + sample_ms * 0.5)
                         )
                         self._measured_rtt_ms[ip_str] = measured
+                    # Ignore remaining packets from this burst until traffic goes quiet
+                    self._burst_cooldown_until[ip_str] = now + 2.5
                 if measured is None:
                     measured = self._measured_rtt_ms.get(ip_str)
 
             self._peer_telemetry[ip_str] = {
                 "ip": ip_str,
                 "location": geo.display() if geo is not None else "Unknown / Unknown",
+                "lat": geo.lat if geo is not None else None,
+                "lon": geo.lon if geo is not None else None,
+                "verdict": verdict,
+                "action": action,
+                "proto": proto,
+                "port": port,
                 "real_delay_ms": real_delay_ms,
                 "measured_rtt_ms": round(measured, 1) if measured is not None else None,
                 "last_seen": now,
@@ -1930,13 +1979,16 @@ class WinDivertInterceptor:
             return target in self._running_names
 
     def stats(self) -> Dict[str, Any]:
+        now = time.monotonic()
         with self._seen_lock:
             seen_count = len(self._logged_state)
             recent_raw = sorted(
                 self._peer_telemetry.values(),
                 key=lambda item: item["last_seen"],
                 reverse=True,
-            )[:12]
+            )[:45]
+            last_wave_ts = self._last_ac_wave_ts
+            wave_count = self._ac_wave_count
         telemetry_peers: List[Dict[str, Any]] = []
         for item in recent_raw:
             m_rtt = item["measured_rtt_ms"]
@@ -1944,6 +1996,13 @@ class WinDivertInterceptor:
                 {
                     "ip": item["ip"],
                     "location": item["location"],
+                    "lat": item.get("lat"),
+                    "lon": item.get("lon"),
+                    "verdict": item.get("verdict", "pass"),
+                    "action": item.get("action", "PASS 0 ms"),
+                    "proto": item.get("proto", "UDP"),
+                    "port": item.get("port", 0),
+                    "last_seen_ago_sec": round(max(0.0, now - item["last_seen"]), 1),
                     "real_delay_ms": item["real_delay_ms"],
                     "measured_rtt_ms": m_rtt,
                     "display_ping_ms": self.visual_ping.compute_display_ping_ms(m_rtt),
@@ -1959,7 +2018,20 @@ class WinDivertInterceptor:
                 "packets_delayed": self._packets_delayed,
                 "packets_dropped": self._packets_dropped,
                 "packets_bypassed_process": self._packets_bypassed_process,
+                "ac_status": {
+                    "detected": wave_count > 0,
+                    "wave_count": wave_count,
+                    "last_wave_ago_sec": (
+                        round(max(0.0, now - last_wave_ts), 1)
+                        if last_wave_ts > 0.0
+                        else None
+                    ),
+                },
                 "process_filter": self.process_filter.snapshot(),
+                "exitlag_running": (
+                    self.socket_mapper.is_process_running("exitlag.exe")
+                    or self.socket_mapper.is_process_running("exitlagservice.exe")
+                ),
                 "visual_ping": self.visual_ping.snapshot(),
                 "telemetry_peers": telemetry_peers,
             }
@@ -2013,6 +2085,26 @@ class WinDivertInterceptor:
 
             proto, port = _packet_proto_and_port(packet)
 
+            # Arm RTT wave timer BEFORE process_filter so the very first UDP 27015 packet
+            # of a brand-new socket (before ProcessSocketMapper's 250ms cache refresh)
+            # records the true t0 instead of matching a later packet against an earlier reply.
+            if proto == "UDP" and port == 27015:
+                now_raw = time.monotonic()
+                with self._seen_lock:
+                    prev_raw = self._last_peer_pkt_ts.get(remote_ip, 0.0)
+                    if packet.is_outbound:
+                        pending = self._outbound_probe_ts.get(remote_ip)
+                        if pending is not None and (now_raw - pending) > 3.0:
+                            self._outbound_probe_ts.pop(remote_ip, None)
+                            pending = None
+                        if (
+                            pending is None
+                            and now_raw >= self._burst_cooldown_until.get(remote_ip, 0.0)
+                            and (now_raw - prev_raw) >= 1.5
+                        ):
+                            self._outbound_probe_ts[remote_ip] = now_raw
+                    self._last_peer_pkt_ts[remote_ip] = now_raw
+
             # Resolve local socket -> PID -> process_name via non-blocking cache.
             local_port = 0
             if proto in ("TCP", "UDP"):
@@ -2029,6 +2121,13 @@ class WinDivertInterceptor:
                 self._safe_send(packet)
                 continue
 
+            if proto == "UDP" and port == 27015:
+                now_wave = time.monotonic()
+                with self._seen_lock:
+                    if now_wave - self._last_ac_wave_ts > 15.0:
+                        self._ac_wave_count += 1
+                    self._last_ac_wave_ts = now_wave
+
             def _on_async_geo(
                 resolved_ip: str,
                 resolved_geo: GeoInfo,
@@ -2037,9 +2136,18 @@ class WinDivertInterceptor:
                 _port: int = port,
             ) -> None:
                 self.engine.record_discovered_ip(resolved_ip, resolved_geo)
-                _, _, act = self.engine.evaluate(
+                d_ms, verd, act = self.engine.evaluate(
                     resolved_ip, resolved_geo, proto=_proto, port=_port
                 )
+                with self._seen_lock:
+                    entry = self._peer_telemetry.get(resolved_ip)
+                    if entry is not None:
+                        entry["location"] = resolved_geo.display()
+                        entry["lat"] = resolved_geo.lat
+                        entry["lon"] = resolved_geo.lon
+                        entry["verdict"] = verd
+                        entry["action"] = act
+                        entry["real_delay_ms"] = d_ms
                 self._log_ip(
                     resolved_ip, _proto, _port, _proc, resolved_geo, act, enriched=True
                 )
@@ -2051,7 +2159,14 @@ class WinDivertInterceptor:
                 remote_ip, geo, proto=proto, port=port
             )
             measured_rtt = self._record_rtt_sample(
-                remote_ip, packet.is_outbound, geo, total_delay_ms
+                remote_ip,
+                packet.is_outbound,
+                geo,
+                total_delay_ms,
+                verdict=verdict,
+                action=action,
+                proto=proto,
+                port=port,
             )
 
             if geo is not None:
@@ -2347,6 +2462,8 @@ class VladivostokProbe:
             "nsk_loss_pct": None,
             "tier": "checking" if self.enabled else "disabled",
             "checked_at": "",
+            "user_geo": None,
+            "history": [],
             "trace_running": False,
             "traces": {
                 "main": self._empty_trace(self.target_ip),
@@ -2656,7 +2773,36 @@ class VladivostokProbe:
     def _run_ping_once(self, ip_target: str) -> Optional[int]:
         return self._run_ping_stats(ip_target, count=2)["ping_ms"]
 
+    def _fetch_user_geo(self) -> None:
+        if requests is None:
+            return
+        try:
+            resp = requests.get(
+                "http://ip-api.com/json/?fields=status,country,city,lat,lon",
+                timeout=3.5,
+            )
+            if resp.status_code == 200:
+                data = resp.json()
+                if (
+                    isinstance(data, dict)
+                    and data.get("status") == "success"
+                    and isinstance(data.get("lat"), (int, float))
+                    and isinstance(data.get("lon"), (int, float))
+                ):
+                    with self._lock:
+                        self._state["user_geo"] = {
+                            "city": str(data.get("city") or "").strip(),
+                            "country": str(data.get("country") or "").strip(),
+                            "lat": float(data["lat"]),
+                            "lon": float(data["lon"]),
+                        }
+        except Exception:
+            pass
+
     def _loop(self) -> None:
+        threading.Thread(
+            target=self._fetch_user_geo, name="user-geo-lookup", daemon=True
+        ).start()
         while not self._stop_event.is_set():
             results: Dict[str, Dict[str, Any]] = {}
             targets = [("main", self.target_ip)]
@@ -2700,7 +2846,19 @@ class VladivostokProbe:
                 self._state["nsk_jitter_ms"] = nsk_s["jitter_ms"]
                 self._state["nsk_loss_pct"] = nsk_s["loss_pct"]
                 self._state["tier"] = tier
-                self._state["checked_at"] = time.strftime("%H:%M:%S")
+                ts_now = time.strftime("%H:%M:%S")
+                self._state["checked_at"] = ts_now
+                hist = self._state.setdefault("history", [])
+                hist.append(
+                    {
+                        "t": ts_now,
+                        "vvo": main_s["ping_ms"],
+                        "nsk": nsk_s["ping_ms"],
+                        "loss": max(main_s["loss_pct"] or 0, nsk_s["loss_pct"] or 0),
+                    }
+                )
+                if len(hist) > 30:
+                    del hist[:-30]
             self._wake_event.wait(timeout=self.interval_sec)
             self._wake_event.clear()
 

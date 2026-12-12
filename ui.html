@@ -746,6 +746,80 @@
       background: var(--red);
       box-shadow: 0 0 6px rgba(248, 113, 113, 0.55);
     }
+    .ac-strip {
+      background: #121318;
+      border: 1px solid #262934;
+      border-radius: 5px;
+      padding: 6px 10px;
+      font-family: monospace;
+      font-size: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-top: -4px;
+      margin-bottom: 10px;
+      color: #9ca3af;
+    }
+    .ac-strip-left {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-weight: 700;
+    }
+    .ac-strip-right {
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .ac-strip-right.ready { color: var(--green); }
+    .ac-strip-right.wait { color: var(--yellow); }
+    .map-mode-sep {
+      width: 1px;
+      height: 18px;
+      background: #2f3340;
+      margin: 0 2px;
+    }
+    .hop-pill.live-drop { border-color: #6e2626; color: #fca5a5; }
+    .hop-pill.live-allow { border-color: #23542f; color: #86efac; }
+    .exitlag-warn {
+      display: none;
+      margin-top: -4px;
+      margin-bottom: 10px;
+      padding: 7px 10px;
+      border-radius: 5px;
+      background: rgba(245, 158, 11, 0.12);
+      border: 1px solid rgba(245, 158, 11, 0.45);
+      color: #fde68a;
+      font-size: 10.5px;
+      font-weight: 700;
+      line-height: 1.45;
+    }
+    .exitlag-warn.show { display: block; }
+    .vvo-spark-wrap {
+      display: none;
+      background: #101218;
+      border: 1px solid #242834;
+      border-radius: 5px;
+      padding: 4px 8px;
+      margin-top: -4px;
+      margin-bottom: 10px;
+      align-items: center;
+      gap: 8px;
+    }
+    .vvo-spark-wrap.show { display: flex; }
+    .vvo-spark-canvas {
+      flex: 1;
+      height: 28px;
+      display: block;
+    }
+    .vvo-spark-meta {
+      font-family: monospace;
+      font-size: 9px;
+      color: #888;
+      white-space: nowrap;
+      line-height: 1.35;
+      text-align: right;
+    }
 
     /* Region & Ping tables */
     .ping-table {
@@ -1019,6 +1093,7 @@
         </div>
       </div>
       <div class="header-controls">
+        <button type="button" class="mini-btn" style="color:#4ade80; border-color:#23542f; padding:4px 8px; font-size:10px;" title="Open Live FACEIT & Route Radar Map" onclick="openFullMap('live')">⛶ Radar</button>
         <button type="button" id="helpBtn" class="help-btn" title="About / How it works" onclick="toggleAbout()">?</button>
         <div class="lang-switch">
           <button type="button" class="lang-btn active" data-lang="ja" onclick="setLang('ja')">JA</button>
@@ -1050,6 +1125,15 @@
       <span id="statusMeta" style="color:#888; font-family:monospace; font-size:10px;">127.0.0.1:9090</span>
     </div>
 
+    <!-- FACEIT AC Wave Tracker & Sync Countdown -->
+    <div class="ac-strip">
+      <div class="ac-strip-left">
+        <span id="acDot" class="status-dot off"></span>
+        <span id="acText">AC: WAITING...</span>
+      </div>
+      <span id="acSync" class="ac-strip-right wait">Sync: --</span>
+    </div>
+
     <!-- Vladivostok & Novosibirsk Route Diagnostic bar -->
     <div id="vvoBar" class="vvo-bar">
       <div class="vvo-left">
@@ -1064,6 +1148,11 @@
         <button type="button" id="btnTraceVvo" class="vvo-refresh" title="Run GeoIP tracert to Vladivostok" onclick="traceVvoNow()">Trace</button>
         <button type="button" class="vvo-refresh" title="Re-check VVO & NSK ping" onclick="probeVvoNow()">↻</button>
       </div>
+    </div>
+    <div id="exitlagWarn" class="exitlag-warn"></div>
+    <div id="vvoSparkWrap" class="vvo-spark-wrap">
+      <canvas id="vvoSparkCanvas" class="vvo-spark-canvas" width="260" height="28"></canvas>
+      <div id="vvoSparkMeta" class="vvo-spark-meta"></div>
     </div>
     <div id="traceBox" class="trace-box">
       <div id="traceSummary" class="trace-summary"></div>
@@ -1124,6 +1213,20 @@
           </div>
           <label class="switch">
             <input type="checkbox" id="allowNovosibirsk" onchange="toggleAllowNovosibirsk(this.checked)" />
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div class="row" style="border-top: 1px solid #252525; padding-top: 8px;">
+          <div class="row-info">
+            <div class="row-title">
+              <span id="tStrictTitle">厳格ホワイトリスト (VDK / NSK のみ)</span>
+              <span id="strictStateBadge" class="ping-badge neutral">OFF</span>
+            </div>
+            <div class="row-sub" id="tStrictSub">許可都市以外の全UDPを自動ブロック（新サーバー対策）</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="strictWhitelistSwitch" onchange="toggleStrictWhitelist(this.checked)" />
             <span class="slider"></span>
           </label>
         </div>
@@ -1276,7 +1379,10 @@
         </div>
       </div>
 
-      <div class="section-title" id="tSecLive">検出されたサーバー（リアルタイム）</div>
+      <div class="section-head">
+        <div class="section-title" id="tSecLive">検出されたサーバー（リアルタイム）</div>
+        <button type="button" class="mini-btn" style="color:#4ade80; border-color:#23542f;" onclick="openFullMap('live')">⛶ Live Map</button>
+      </div>
       <div class="card" style="padding: 6px 12px;">
         <table class="ping-table">
           <tbody id="liveTableBody">
@@ -1308,9 +1414,14 @@
         <span id="fullMapBadge" style="color:#facc15; font-size:11px;"></span>
       </div>
       <div class="map-modal-controls">
+        <button type="button" id="fmModeTrace" class="map-ctrl-btn active" onclick="setFullMapMode('trace')">Route Trace</button>
+        <button type="button" id="fmModeLive" class="map-ctrl-btn" onclick="setFullMapMode('live')">Live FACEIT</button>
+        <span class="map-mode-sep" id="fmTraceSep"></span>
         <button type="button" id="fmBtnMain" class="map-ctrl-btn" onclick="switchFullMapView('main')">Main (.35)</button>
         <button type="button" id="fmBtnAlt" class="map-ctrl-btn" onclick="switchFullMapView('alt')">Alt (.160)</button>
         <button type="button" id="fmBtnNsk" class="map-ctrl-btn" onclick="switchFullMapView('nsk')">NSK (.199)</button>
+        <button type="button" id="fmBtnBaseline" class="map-ctrl-btn" title="Save current route to compare Before vs After ExitLag/VPN" onclick="toggleRouteBaseline()">Save Baseline</button>
+        <button type="button" id="fmBtnPrivacy" class="map-ctrl-btn" title="Streamer / Privacy Mode: hide your city & first-hop IP" onclick="togglePrivacyMode()">🔒 Privacy</button>
         <button type="button" class="map-ctrl-btn" onclick="zoomFullMap(1.5)">+</button>
         <button type="button" class="map-ctrl-btn" onclick="zoomFullMap(1 / 1.5)">−</button>
         <button type="button" class="map-ctrl-btn" onclick="resetFullMapCam()">Reset (1x)</button>
@@ -1370,6 +1481,8 @@
         vladSub: "オン = 0ms許可 / オフ = BAN",
         nskTitle: "ノボシビルスク許可",
         nskSub: "オン = 0ms許可 / オフ = BAN",
+        strictTitle: "厳格ホワイトリスト (VDK / NSK のみ)",
+        strictSub: "許可都市以外の全UDPを自動ブロック（新サーバー対策）",
         secRegions: "固定BANリージョン（VDK / NSK 以外）",
         btnPanic: "緊急リセット (PANIC 0ms)",
         secDelay: "遅延エンジン設定",
@@ -1429,6 +1542,8 @@
         vladSub: "ON = Allow 0ms / OFF = BAN",
         nskTitle: "Allow Novosibirsk",
         nskSub: "ON = Allow 0ms / OFF = BAN",
+        strictTitle: "Strict Whitelist (VDK / NSK only)",
+        strictSub: "Auto-block ANY UDP server outside allowed cities (future-proof)",
         secRegions: "Locked Banned Regions (VDK / NSK only)",
         btnPanic: "PANIC RESET (0ms + Flush)",
         secDelay: "Delay Engine",
@@ -1509,6 +1624,8 @@
       document.getElementById("tVladSub").textContent = t.vladSub;
       document.getElementById("tNskTitle").textContent = t.nskTitle;
       document.getElementById("tNskSub").textContent = t.nskSub;
+      document.getElementById("tStrictTitle").textContent = t.strictTitle;
+      document.getElementById("tStrictSub").textContent = t.strictSub;
       document.getElementById("tSecRegions").textContent = t.secRegions;
       document.getElementById("btnPanic").textContent = t.btnPanic;
       document.getElementById("tSecDelay").textContent = t.secDelay;
@@ -1633,6 +1750,21 @@
       else if (tier === "timeout") vVerdict.textContent = t.vvoTimeout;
       else vVerdict.textContent = t.vvoChecking;
 
+      // Smart ExitLag Khabarovsk reminder when ExitLag is running but VVO is still slow/detoured
+      const elWarn = document.getElementById("exitlagWarn");
+      const elSlow = Boolean(st.exitlag_running && (tier === "detour" || (vp.ping_ms != null && vp.ping_ms >= 115)));
+      if (elSlow) {
+        elWarn.classList.add("show");
+        elWarn.textContent = currentLang === "ja"
+          ? `⚠ ExitLag が起動中ですが VVO が高遅延 (${vp.ping_ms ?? "?"}ms) — ExitLag で FACEIT のルートを「RU Khabarovsk / Vladivostok」に設定していますか？`
+          : `⚠ ExitLag is running, but VVO is still slow (${vp.ping_ms ?? "?"}ms) — make sure FACEIT is routed to "RU Khabarovsk / Vladivostok" in ExitLag!`;
+      } else {
+        elWarn.classList.remove("show");
+      }
+
+      // Live Ping Sparkline (VVO + NSK stability graph)
+      renderVvoSparkline(vp.history || [], tier);
+
       // Tracert panel (session-cached Main + Alt + separate NSK)
       const tBtn = document.getElementById("btnTraceVvo");
       tBtn.textContent = vp.trace_running ? "..." : "Trace";
@@ -1737,6 +1869,42 @@
           ? `drop:${st.packets_dropped || 0} | del:${st.packets_delayed || 0}`
           : `del:${st.packets_delayed || 0} | held:${st.held_packets || 0}`;
 
+      // FACEIT AC Wave Tracker & Sync Countdown
+      const ac = st.ac_status || {};
+      const acDot = document.getElementById("acDot");
+      const acText = document.getElementById("acText");
+      const acSync = document.getElementById("acSync");
+      if (ac.detected) {
+        const ago = ac.last_wave_ago_sec != null ? Math.round(ac.last_wave_ago_sec) : 0;
+        const agoTxt = ago < 60 ? `${ago}s` : `${Math.floor(ago / 60)}m${ago % 60}s`;
+        acDot.className = "status-dot active";
+        acText.textContent = currentLang === "ja"
+          ? `FACEIT AC 検出済み (最終波 ${agoTxt}前 • #${ac.wave_count || 1})`
+          : `FACEIT AC ACTIVE (wave ${agoTxt} ago • #${ac.wave_count || 1})`;
+        acText.style.color = "#86efac";
+      } else {
+        acDot.className = "status-dot off";
+        acText.textContent = currentLang === "ja"
+          ? "FACEIT AC 待機中 (ACを起動/再起動)"
+          : "WAITING FOR FACEIT AC (UDP 27015)";
+        acText.style.color = "#facc15";
+      }
+      const changedAgo = Number(st.rules_changed_ago_sec || 0);
+      const syncTarget = 600;
+      if (ac.detected && changedAgo >= syncTarget) {
+        acSync.className = "ac-strip-right ready";
+        acSync.textContent = currentLang === "ja" ? "反映: READY" : "SYNC: READY";
+      } else if (ac.detected) {
+        const rem = Math.max(0, Math.ceil(syncTarget - changedAgo));
+        const mm = String(Math.floor(rem / 60)).padStart(2, "0");
+        const ss = String(rem % 60).padStart(2, "0");
+        acSync.className = "ac-strip-right wait";
+        acSync.textContent = currentLang === "ja" ? `反映目安 ~${mm}:${ss}` : `Sync ~${mm}:${ss}`;
+      } else {
+        acSync.className = "ac-strip-right";
+        acSync.textContent = currentLang === "ja" ? "AC未検出" : "No AC wave";
+      }
+
       // Ban mode toggle buttons
       const btnDelay = document.getElementById("btnModeDelay");
       const btnDrop = document.getElementById("btnModeDrop");
@@ -1744,12 +1912,19 @@
       btnDelay.className = "mode-btn" + (banMode === "delay" ? " active-delay" : "");
       btnDrop.className = "mode-btn" + (banMode === "drop" ? " active-drop" : "");
 
+      // Strict Whitelist toggle
+      const strictOn = !!st.strict_whitelist;
+      document.getElementById("strictWhitelistSwitch").checked = strictOn;
+      const strictBadge = document.getElementById("strictStateBadge");
+      strictBadge.className = "ping-badge " + (strictOn ? "exempt" : "neutral");
+      strictBadge.textContent = strictOn ? "STRICT ON" : "OFF";
+
       // Vladivostok & Novosibirsk switches: checked = ALLOWED (0ms), unchecked = BAN
       const delayedCities = lowerSet(st.delayed_rules?.cities);
       const delayedCountries = lowerSet(st.delayed_rules?.countries);
       const bypassCities = lowerSet(st.bypass_cities);
 
-      const vladAllowed = bypassCities.has("vladivostok") || !delayedCities.has("vladivostok");
+      const vladAllowed = bypassCities.has("vladivostok") || (!delayedCities.has("vladivostok") && !strictOn);
       document.getElementById("allowVladivostok").checked = vladAllowed;
       const vladBadge = document.getElementById("vladStateBadge");
       vladBadge.className = "ping-badge " + (vladAllowed ? "exempt" : "penalized");
@@ -1760,7 +1935,7 @@
         ? "0 0 6px rgba(74, 222, 128, 0.6)"
         : "0 0 6px rgba(248, 113, 113, 0.6)";
 
-      const nskAllowed = !delayedCities.has("novosibirsk");
+      const nskAllowed = bypassCities.has("novosibirsk") || (!delayedCities.has("novosibirsk") && !strictOn);
       document.getElementById("allowNovosibirsk").checked = nskAllowed;
       const nskBadge = document.getElementById("nskStateBadge");
       nskBadge.className = "ping-badge " + (nskAllowed ? "exempt" : "penalized");
@@ -1820,21 +1995,36 @@
         lbody.innerHTML = `<tr><td class="row-sub">${t.noLive}</td></tr>`;
       } else {
         lbody.innerHTML = peers.map(p => {
-          const isDel = (p.real_delay_ms || 0) > 0;
-          const badge = isDel
-            ? `<span class="ping-badge penalized">+${p.real_delay_ms}ms</span>`
-            : `<span class="ping-badge exempt">0ms</span>`;
+          const isDrop = p.verdict === "drop";
+          const isDel = p.verdict === "delay" || (p.real_delay_ms || 0) > 0;
+          const isByp = String(p.action || "").startsWith("BYPASS");
+          const badge = isDrop
+            ? `<span class="ping-badge penalized">DROP</span>`
+            : (isDel
+                ? `<span class="ping-badge penalized">+${p.real_delay_ms}ms</span>`
+                : `<span class="ping-badge ${isByp ? "exempt" : "neutral"}">${isByp ? "ALLOW 0ms" : "0ms"}</span>`);
           const rtt = p.measured_rtt_ms != null ? `${Math.round(p.measured_rtt_ms)}ms` : "-";
           return `
             <tr>
               <td>
                 <div class="ping-name">${p.location}</div>
-                <div class="row-sub" style="font-family:monospace;">${p.ip}</div>
+                <div class="row-sub" style="font-family:monospace;">${p.ip}${p.port ? ":" + p.port : ""}</div>
               </td>
               <td class="ping-val">${rtt} ${badge}</td>
             </tr>
           `;
         }).join("");
+      }
+      if (window._fullMapOpen && window._fullMapMode === "live") {
+        const ug = st.vvo_probe?.user_geo;
+        const sig = (ug ? `${ug.lat},${ug.lon}` : "") + "|" + peers.map(
+          p => `${p.ip}:${p.verdict}:${p.action}:${p.measured_rtt_ms != null ? Math.round(p.measured_rtt_ms) : ""}`
+        ).join(",");
+        if (sig !== window._lastLiveMapSig) {
+          window._lastLiveMapSig = sig;
+          renderFullMapHud();
+          scheduleMapRedraw();
+        }
       }
 
       // WireGuard discovered regions dropdown
@@ -2098,6 +2288,76 @@
       if (window._fullMapOpen) renderFullMapHud();
     }
 
+    function renderVvoSparkline(history, tier) {
+      const wrap = document.getElementById("vvoSparkWrap");
+      const canvas = document.getElementById("vvoSparkCanvas");
+      const meta = document.getElementById("vvoSparkMeta");
+      if (!wrap || !canvas || !Array.isArray(history) || history.length < 2) {
+        if (wrap) wrap.classList.remove("show");
+        return;
+      }
+      wrap.classList.add("show");
+      const lastPt = history[history.length - 1];
+      const sig = `${history.length}:${lastPt.t}:${lastPt.vvo}:${lastPt.nsk}:${tier}`;
+      if (sig === window._lastSparkSig) return;
+      window._lastSparkSig = sig;
+
+      const W = canvas.width, H = canvas.height;
+      const ctx = canvas.getContext("2d");
+      ctx.clearRect(0, 0, W, H);
+
+      const vals = [];
+      history.forEach(p => {
+        if (typeof p.vvo === "number") vals.push(p.vvo);
+        if (typeof p.nsk === "number") vals.push(p.nsk);
+      });
+      if (!vals.length) return;
+      const minV = Math.max(0, Math.min(...vals) - 10);
+      const maxV = Math.max(minV + 20, Math.max(...vals) + 10);
+      const xOf = (i) => (history.length <= 1 ? W : (i / (history.length - 1)) * (W - 6) + 3);
+      const yOf = (v) => H - 3 - ((v - minV) / (maxV - minV)) * (H - 6);
+
+      // Horizontal baseline guide
+      ctx.strokeStyle = "rgba(255,255,255,0.06)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(0, H / 2);
+      ctx.lineTo(W, H / 2);
+      ctx.stroke();
+
+      const drawSeries = (key, col) => {
+        ctx.save();
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        let started = false;
+        history.forEach((p, i) => {
+          if (typeof p[key] !== "number") { started = false; return; }
+          const x = xOf(i), y = yOf(p[key]);
+          if (!started) { ctx.moveTo(x, y); started = true; }
+          else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+        ctx.restore();
+      };
+
+      const vvoCol = tier === "direct" ? "#4ade80" : (tier === "normal" ? "#facc15" : "#f87171");
+      drawSeries("nsk", "#60a5fa");
+      drawSeries("vvo", vvoCol);
+
+      // Mark packet-loss spikes with red dots
+      history.forEach((p, i) => {
+        if ((p.loss || 0) > 0 && typeof p.vvo === "number") {
+          ctx.fillStyle = "#ef4444";
+          ctx.beginPath();
+          ctx.arc(xOf(i), yOf(p.vvo), 2.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      });
+
+      meta.innerHTML = `<span style="color:${vvoCol};">● VVO</span> <span style="color:#60a5fa;">● NSK</span><br>${Math.round(minV)}-${Math.round(maxV)}ms (${history.length})`;
+    }
+
     function getMapViewport(W, H, cam, posterMode) {
       const topBar = posterMode ? 70 : 0;
       const botBar = posterMode ? 74 : 0;
@@ -2237,6 +2497,25 @@
         ctx.restore();
       }
 
+      // Layer 2b: Saved Before/After Baseline Route (dashed red comparison overlay)
+      const base = window._routeBaseline;
+      if (base && base.gcSegs && base.gcSegs.length) {
+        ctx.save();
+        ctx.setLineDash([6, 5]);
+        ctx.strokeStyle = "rgba(248, 113, 113, 0.58)";
+        ctx.lineWidth = posterMode || hasCam ? 2.2 : 1.5;
+        for (const bseg of base.gcSegs) {
+          const bPts = bseg.coords.map(([lo, la]) => toScreen(lo, la));
+          ctx.beginPath();
+          bPts.forEach(([x, y], k) => {
+            if (k === 0 || Math.abs(x - bPts[k - 1][0]) > worldPx * 0.45) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          });
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
       // Layer 3: Actual Route Great-Circle Arcs + Delta Badges (precomputed)
       const allArcPaths = [];
       for (const seg of (data.gcSegs || [])) {
@@ -2325,9 +2604,10 @@
         ctx.stroke();
         ctx.restore();
 
+        const displayLabel = (isFirst && window._privacyMode) ? "ISP Exit" : p.label;
         const txt = hasCam
-          ? `#${p.hop} ${p.label}${p.rtt_ms != null ? " " + p.rtt_ms + "ms" : ""}`
-          : (p.rtt_ms != null ? `${p.label} ${p.rtt_ms}ms` : p.label);
+          ? `#${p.hop} ${displayLabel}${p.rtt_ms != null ? " " + p.rtt_ms + "ms" : ""}`
+          : (p.rtt_ms != null ? `${displayLabel} ${p.rtt_ms}ms` : displayLabel);
         ctx.font = posterMode || hasCam ? "bold 12px monospace" : "bold 10px monospace";
         const tw = ctx.measureText(txt).width;
         let lx = p.x + 9;
@@ -2586,8 +2866,266 @@
       scheduleMapRedraw();
     }
 
+    window._privacyMode = localStorage.getItem("pf_privacy_mode") === "1";
+
+    function togglePrivacyMode() {
+      window._privacyMode = !window._privacyMode;
+      localStorage.setItem("pf_privacy_mode", window._privacyMode ? "1" : "0");
+      window._lastLiveMapSig = "";
+      renderFullMapHud();
+      scheduleMapRedraw();
+      showToast(
+        window._privacyMode
+          ? (currentLang === "ja" ? "プライバシーモード ON（自分の都市・IPを非表示）" : "Privacy Mode ON (hiding your city & 1st hop IP)")
+          : (currentLang === "ja" ? "プライバシーモード OFF" : "Privacy Mode OFF")
+      );
+    }
+
+    function getLiveFaceitOrigin() {
+      if (window._privacyMode) {
+        return { lat: 35.68, lon: 139.65, label: "YOU (Hidden)" };
+      }
+      const vp = latestStatus?.vvo_probe || {};
+      const ug = vp.user_geo;
+      if (ug && typeof ug.lat === "number" && typeof ug.lon === "number") {
+        const lbl = ug.city || ug.country || "You";
+        return { lat: ug.lat, lon: ug.lon, label: `YOU (${lbl})` };
+      }
+      const traces = vp.traces || {};
+      for (const key of ["main", "alt", "nsk"]) {
+        const hops = traces[key]?.hops || [];
+        for (const h of hops) {
+          if (typeof h.lat === "number" && typeof h.lon === "number") {
+            const lbl = (h.location || "You").split("/").pop().trim();
+            return { lat: h.lat, lon: h.lon, label: `YOU (${lbl})` };
+          }
+        }
+      }
+      return { lat: 35.68, lon: 139.65, label: "YOU (est.)" };
+    }
+
+    function getLiveFaceitPeers() {
+      const peers = (latestStatus?.telemetry_peers || []).filter(
+        p => typeof p.lat === "number" && typeof p.lon === "number"
+      );
+      return peers;
+    }
+
+    function drawLiveFaceitMap(ctx, W, H, cam, posterMode) {
+      const vpGeom = getMapViewport(W, H, cam, !!posterMode);
+      const { worldPx, ox, oy, topBar, botBar, viewH } = vpGeom;
+      const toScreen = (lon, lat) => {
+        const [nx, ny] = lonLatToNorm(lon, lat);
+        return [ox + nx * worldPx, oy + ny * worldPx];
+      };
+
+      ctx.fillStyle = "#090b10";
+      ctx.fillRect(0, 0, W, H);
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, topBar, W, viewH);
+      ctx.clip();
+
+      const z = Math.max(1, Math.min(8, Math.round(Math.log2(worldPx / 256))));
+      const nTiles = 1 << z;
+      const tilePx = worldPx / nTiles;
+      const startCol = Math.floor(-ox / tilePx) - 1;
+      const endCol = Math.ceil((W - ox) / tilePx) + 1;
+      const startRow = Math.max(0, Math.floor((topBar - oy) / tilePx) - 1);
+      const endRow = Math.min(nTiles - 1, Math.ceil((topBar + viewH - oy) / tilePx) + 1);
+
+      for (let ty = startRow; ty <= endRow; ty++) {
+        for (let tx = startCol; tx <= endCol; tx++) {
+          const baseImg = getMapTile("base", z, tx, ty);
+          const dx = ox + tx * tilePx;
+          const dy = oy + ty * tilePx;
+          if (baseImg) {
+            ctx.drawImage(baseImg, dx, dy, tilePx + 0.6, tilePx + 0.6);
+            const refImg = getMapTile("ref", z, tx, ty);
+            if (refImg) ctx.drawImage(refImg, dx, dy, tilePx + 0.6, tilePx + 0.6);
+          }
+        }
+      }
+
+      ctx.fillStyle = "rgba(7, 10, 16, 0.30)";
+      ctx.fillRect(0, topBar, W, viewH);
+
+      const origin = getLiveFaceitOrigin();
+      const [oxScreen, oyScreen] = toScreen(origin.lon, origin.lat);
+      const peers = getLiveFaceitPeers();
+      const proj = [];
+      const arcPaths = [];
+
+      // Draw arcs from user origin to each live FACEIT server peer
+      peers.forEach((p, idx) => {
+        const isBad = p.verdict === "drop" || p.verdict === "delay";
+        const isAllow = String(p.action || "").startsWith("BYPASS");
+        const col = isBad ? "#f87171" : (isAllow ? "#4ade80" : "#9ca3af");
+        const gcCoords = greatCircleCoords(origin.lat, origin.lon, p.lat, p.lon, 18);
+        const screenPts = gcCoords.map(([lo, la]) => toScreen(lo, la));
+        const [px, py] = toScreen(p.lon, p.lat);
+        const isFocused = cam && (cam.selectedIdx === idx || cam.hoverIdx === idx);
+
+        if (isAllow || isBad) {
+          arcPaths.push({ screenPts, col });
+        }
+
+        ctx.save();
+        ctx.strokeStyle = col;
+        ctx.globalAlpha = isFocused ? 0.95 : (isAllow ? 0.85 : (isBad ? 0.38 : 0.22));
+        ctx.lineWidth = isFocused ? 2.8 : (isAllow ? 2.4 : 1.3);
+        ctx.beginPath();
+        screenPts.forEach(([x, y], k) => {
+          if (k === 0 || Math.abs(x - screenPts[k - 1][0]) > worldPx * 0.45) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+        ctx.restore();
+
+        proj.push({
+          isLivePeer: true,
+          ip: p.ip,
+          location: p.location,
+          label: (p.location || p.ip).split("/").pop().trim(),
+          action: p.action || "PASS 0 ms",
+          verdict: p.verdict || "pass",
+          proto: p.proto || "UDP",
+          port: p.port || 0,
+          last_seen_ago_sec: p.last_seen_ago_sec,
+          measured_rtt_ms: p.measured_rtt_ms,
+          lat: p.lat,
+          lon: p.lon,
+          x: px,
+          y: py,
+          col,
+          isAllow,
+          isBad
+        });
+      });
+
+      // Draw origin dot + YOU (City) badge
+      ctx.save();
+      ctx.strokeStyle = "rgba(96, 165, 250, 0.45)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(oxScreen, oyScreen, 11, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = "#60a5fa";
+      ctx.strokeStyle = "#090b10";
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(oxScreen, oyScreen, 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.font = "bold 11px monospace";
+      const oTxt = origin.label || "YOU";
+      const oTw = ctx.measureText(oTxt).width;
+      ctx.fillStyle = "rgba(10, 14, 24, 0.9)";
+      ctx.strokeStyle = "rgba(96, 165, 250, 0.65)";
+      ctx.lineWidth = 1;
+      ctx.fillRect(oxScreen + 9, oyScreen + 4, oTw + 8, 15);
+      ctx.strokeRect(oxScreen + 9, oyScreen + 4, oTw + 8, 15);
+      ctx.fillStyle = "#93c5fd";
+      ctx.fillText(oTxt, oxScreen + 13, oyScreen + 15);
+      ctx.restore();
+
+      // Draw peer dots & labels
+      const placedLabels = [];
+      proj.forEach((p, idx) => {
+        const isFocused = cam && (cam.selectedIdx === idx || cam.hoverIdx === idx);
+        ctx.save();
+        ctx.fillStyle = isFocused ? "#ffffff" : p.col;
+        ctx.strokeStyle = "#090b10";
+        ctx.lineWidth = 1.8;
+        const r = isFocused ? 7.2 : (p.isAllow ? 5.8 : 4.2);
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+
+        if (isFocused || p.isAllow || (cam && cam.scale >= 2.0)) {
+          const pingStr = !p.isBad && p.measured_rtt_ms != null ? `${Math.round(p.measured_rtt_ms)}ms` : null;
+          const statusTag = p.isBad ? "DROP" : (pingStr || (p.isAllow ? "ALLOW" : "PASS"));
+          const txt = `${p.label} ${statusTag}`;
+          ctx.font = "bold 11px monospace";
+          const tw = ctx.measureText(txt).width;
+          let lx = p.x + 8;
+          let ly = p.y - 6;
+          if (lx + tw > W - 14) lx = p.x - tw - 8;
+          for (const prev of placedLabels) {
+            if (Math.abs(lx - prev.x) < tw + 6 && Math.abs(ly - prev.y) < 15) ly += 15;
+          }
+          placedLabels.push({ x: lx, y: ly });
+          ctx.save();
+          ctx.fillStyle = isFocused ? "rgba(255,255,255,0.94)" : "rgba(10,12,18,0.86)";
+          ctx.fillRect(lx - 4, ly - 10, tw + 8, 14);
+          ctx.fillStyle = isFocused ? "#111" : p.col;
+          ctx.fillText(txt, lx, ly + 1);
+          ctx.restore();
+        }
+      });
+
+      if (cam) {
+        cam._lastProjected = proj;
+        cam._lastArcPaths = arcPaths.slice(0, 12);
+      }
+      ctx.restore();
+
+      // Poster header & footer for HD Live FACEIT PNG export
+      if (posterMode) {
+        const nDrop = proj.filter(p => p.isBad).length;
+        const nAllow = proj.filter(p => p.isAllow).length;
+        const nPass = proj.length - nDrop - nAllow;
+        ctx.fillStyle = "#0c0e14";
+        ctx.fillRect(0, 0, W, topBar);
+        ctx.strokeStyle = "#232836";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(0, topBar - 0.5);
+        ctx.lineTo(W, topBar - 0.5);
+        ctx.stroke();
+
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "900 22px 'Segoe UI', sans-serif";
+        ctx.fillText("PATHFINDER // LIVE FACEIT RADAR", 26, 33);
+        ctx.fillStyle = "#9ca3af";
+        ctx.font = "bold 12px monospace";
+        ctx.fillText(
+          `ORIGIN: ${origin.label}   |   SERVERS: ${proj.length}   |   BAN: ${nDrop}   |   ALLOW: ${nAllow}   |   PASS: ${nPass}`,
+          26,
+          54
+        );
+
+        ctx.fillStyle = "#4ade80";
+        ctx.font = "900 15px monospace";
+        const badge = `STRICT: ${latestStatus?.strict_whitelist ? "ON" : "OFF"} | ${(latestStatus?.ban_mode || "drop").toUpperCase()}`;
+        const bw = ctx.measureText(badge).width;
+        ctx.fillText(badge, W - bw - 26, 40);
+
+        ctx.fillStyle = "#0c0e14";
+        ctx.fillRect(0, H - botBar, W, botBar);
+        ctx.strokeStyle = "#232836";
+        ctx.beginPath();
+        ctx.moveTo(0, H - botBar + 0.5);
+        ctx.lineTo(W, H - botBar + 0.5);
+        ctx.stroke();
+
+        const allowedNames = proj.filter(p => p.isAllow).map(p => `${p.label}${p.measured_rtt_ms != null ? " " + Math.round(p.measured_rtt_ms) + "ms" : ""}`).join(", ") || "None";
+        ctx.fillStyle = "#4ade80";
+        ctx.font = "bold 13px monospace";
+        ctx.fillText(`ALLOWED (0ms): ${allowedNames}`, 26, H - botBar + 28);
+        ctx.fillStyle = "#9ca3af";
+        ctx.font = "12px monospace";
+        ctx.fillText("github.com/zloybik/Only-Vladivostok-Server-Faceit-V2  •  WinDivert GeoIP Relay", 26, H - botBar + 52);
+      }
+    }
+
     function focusFullMapHop(idx) {
-      const pts = window._routeMapData.points || [];
+      const pts = window._fullMapMode === "live"
+        ? getLiveFaceitPeers()
+        : (window._routeMapData.points || []);
       const p = pts[idx];
       if (!p) return;
       const canvas = document.getElementById("fullMapCanvas");
@@ -2607,16 +3145,80 @@
       renderFullMapHud();
     }
 
+    window._fullMapMode = "trace";
+
+    function setFullMapMode(mode) {
+      window._fullMapMode = mode === "live" ? "live" : "trace";
+      window._fullMapCam.selectedIdx = -1;
+      window._fullMapCam.hoverIdx = -1;
+      if (window._fullMapMode === "trace") {
+        const traces = latestStatus?.vvo_probe?.traces || {};
+        const view = ["main", "alt", "nsk"].includes(window._traceView) ? window._traceView : "main";
+        const curTr = traces[view] || {};
+        const hasData = Boolean((curTr.hops && curTr.hops.length) || curTr.summary || curTr.running);
+        if (!hasData) {
+          selectTraceView(view);
+        }
+      }
+      renderFullMapHud();
+      scheduleMapRedraw();
+    }
+
     function renderFullMapHud() {
       if (!window._fullMapOpen) return;
+      const isLive = window._fullMapMode === "live";
+      document.getElementById("fmModeTrace").classList.toggle("active", !isLive);
+      document.getElementById("fmModeLive").classList.toggle("active", isLive);
+
+      const btnM = document.getElementById("fmBtnMain");
+      const btnA = document.getElementById("fmBtnAlt");
+      const btnN = document.getElementById("fmBtnNsk");
+      const btnB = document.getElementById("fmBtnBaseline");
+      const sep = document.getElementById("fmTraceSep");
+      [btnM, btnA, btnN, btnB, sep].forEach(el => {
+        if (el) el.style.display = isLive ? "none" : "";
+      });
+
+      const btnP = document.getElementById("fmBtnPrivacy");
+      if (btnP) {
+        btnP.classList.toggle("active", !!window._privacyMode);
+        btnP.textContent = window._privacyMode ? "🔒 Privacy: ON" : "🔒 Privacy";
+      }
+      const hopsEl = document.getElementById("fullMapHops");
+      const sel = window._fullMapCam.selectedIdx;
+
+      if (isLive) {
+        const peers = getLiveFaceitPeers();
+        let nDrop = 0, nAllow = 0, nPass = 0;
+        peers.forEach(p => {
+          if (p.verdict === "drop" || p.verdict === "delay") nDrop++;
+          else if (String(p.action || "").startsWith("BYPASS")) nAllow++;
+          else nPass++;
+        });
+        document.getElementById("fullMapBadge").textContent =
+          `LIVE FACEIT: ${peers.length} servers (BAN ${nDrop} | ALLOW ${nAllow} | PASS ${nPass})`;
+        if (!peers.length) {
+          hopsEl.innerHTML = `<span style="color:#777; font-family:monospace; font-size:11px;">Waiting for FACEIT AC probes (UDP 27015)...</span>`;
+        } else {
+          hopsEl.innerHTML = peers.map((p, i) => {
+            const isBad = p.verdict === "drop" || p.verdict === "delay";
+            const isAllow = String(p.action || "").startsWith("BYPASS");
+            const cls = isBad ? "live-drop" : (isAllow ? "live-allow" : "");
+            const city = (p.location || p.ip).split("/").pop().trim();
+            const rttStr = !isBad && p.measured_rtt_ms != null ? `${Math.round(p.measured_rtt_ms)}ms` : null;
+            const tag = isBad ? "BAN" : (rttStr ? (isAllow ? `${rttStr} ★` : rttStr) : (isAllow ? "0ms" : "PASS"));
+            return `<button type="button" class="hop-pill ${cls} ${sel === i ? "active" : ""}" onclick="focusFullMapHop(${i})">${city} (${tag})</button>`;
+          }).join("");
+        }
+        renderFullMapInspector();
+        return;
+      }
+
       const d = window._routeMapData || {};
       const vp = d.vp || {};
       const mainP = vp.ping_ms != null ? `${vp.ping_ms}ms` : "--";
       const altP = vp.compare_ping_ms != null ? `${vp.compare_ping_ms}ms` : "--";
       const nskP = vp.nsk_ping_ms != null ? `${vp.nsk_ping_ms}ms` : "--";
-      const btnM = document.getElementById("fmBtnMain");
-      const btnA = document.getElementById("fmBtnAlt");
-      const btnN = document.getElementById("fmBtnNsk");
       btnM.textContent = `Main (.35): ${mainP}`;
       btnA.textContent = `Alt (.160): ${altP}`;
       btnN.textContent = `NSK (.199): ${nskP}`;
@@ -2625,13 +3227,28 @@
       btnN.classList.toggle("active", d.view === "nsk");
 
       const ratio = d.directKm > 50 ? (d.distKm / d.directKm) : 1;
-      document.getElementById("fullMapBadge").textContent = d.distKm > 0
+      const base = window._routeBaseline;
+      if (btnB) {
+        if (base) {
+          btnB.textContent = `Baseline: ${base.ping_ms != null ? base.ping_ms + "ms" : "saved"} ×`;
+          btnB.classList.add("active");
+        } else {
+          btnB.textContent = "Save Baseline";
+          btnB.classList.remove("active");
+        }
+      }
+      let badgeTxt = d.distKm > 0
         ? `${d.distKm.toLocaleString()} km` + (ratio >= 2.2 ? ` (${ratio.toFixed(1)}x detour)` : " (direct)")
         : (d.summary || "");
+      const curLast = (d.points || []).length ? d.points[d.points.length - 1] : null;
+      if (base && base.ping_ms != null && curLast && curLast.rtt_ms != null) {
+        const diff = curLast.rtt_ms - base.ping_ms;
+        if (diff < 0) badgeTxt += `  |  ${diff}ms saved vs Baseline!`;
+        else if (diff > 0) badgeTxt += `  |  +${diff}ms vs Baseline`;
+      }
+      document.getElementById("fullMapBadge").textContent = badgeTxt;
 
       const pts = d.points || [];
-      const sel = window._fullMapCam.selectedIdx;
-      const hopsEl = document.getElementById("fullMapHops");
       if (!pts.length) {
         hopsEl.innerHTML = `<span style="color:#777; font-family:monospace; font-size:11px;">No geolocated hops yet</span>`;
       } else {
@@ -2688,9 +3305,13 @@
           why = ja
             ? `プロバイダがウラジオストク方面への直接ピアリングを持たず、安価な海外トランジット（${countries || "欧州・米国経由"}）に流しているため、直線距離の約 ${ratio.toFixed(1)} 倍（${data.distKm.toLocaleString()} km）遠回りしています。`
             : `Your ISP lacks direct peering to Russian Far East and dumps traffic onto cheaper overseas transit (${countries || "EU / US backbone"}), traveling ${ratio.toFixed(1)}x farther (${data.distKm.toLocaleString()} km) than direct.`;
-          tip = ja
-            ? "対策: FACEIT に ExitLag（RU Khabarovsk / Vladivostok）を適用するか、プロバイダに BGP 経路改善を相談してください。"
-            : "Fix: Route FACEIT via ExitLag (RU Khabarovsk / Vladivostok) or send the ISP report to fix BGP peering.";
+          tip = latestStatus?.exitlag_running
+            ? (ja
+                ? "⚠ ExitLag が起動中ですがまだ迂回しています！ExitLag で FACEIT のルートを「RU Khabarovsk / Vladivostok」に設定しているか確認してください。"
+                : "⚠ ExitLag is running, yet traffic still detours! Check if FACEIT is routed to 'RU Khabarovsk / Vladivostok' in ExitLag.")
+            : (ja
+                ? "対策: FACEIT に ExitLag（RU Khabarovsk / Vladivostok）を適用するか、プロバイダに BGP 経路改善を相談してください。"
+                : "Fix: Route FACEIT via ExitLag (RU Khabarovsk / Vladivostok) or send the ISP report to fix BGP peering.");
         }
         return {
           title: ja ? "全体ルート診断" : "ROUTE OVERVIEW",
@@ -2822,9 +3443,55 @@
     function renderFullMapInspector() {
       const box = document.getElementById("mapInspector");
       if (!box || !window._fullMapOpen) return;
-      const d = window._routeMapData || {};
       const sel = window._fullMapCam.selectedIdx;
-      const info = analyzeHopReason(d.points || [], sel, d.view || "main", d);
+      let info;
+      if (window._fullMapMode === "live") {
+        const ja = currentLang === "ja";
+        const st = latestStatus || {};
+        const ac = st.ac_status || {};
+        const peers = getLiveFaceitPeers();
+        const p = (sel >= 0 && sel < peers.length) ? peers[sel] : null;
+        if (p) {
+          const isBad = p.verdict === "drop" || p.verdict === "delay";
+          const isAllow = String(p.action || "").startsWith("BYPASS");
+          info = {
+            title: "LIVE FACEIT NODE",
+            status: isBad ? "bad" : (isAllow ? "good" : "warn"),
+            badge: isBad ? (p.verdict === "drop" ? "DROP 100%" : "DELAYED") : (isAllow ? "ALLOW 0ms" : "PASS 0ms"),
+            node: `${p.location} (${p.ip})`,
+            stats: `${p.proto || "UDP"}:${p.port || 0}  |  Seen: ${Math.round(p.last_seen_ago_sec || 0)}s ago  |  ${p.action}`,
+            q: ja ? "フィルター判定" : "Filter Verdict",
+            why: isBad
+              ? (ja ? "このサーバーへの測定パケットはブロック/遅延されており、FACEIT側で OUT_OF_BOUNDS 扱いになります。" : "Ping probes to this server are blocked/delayed so FACEIT marks it OUT_OF_BOUNDS.")
+              : (isAllow
+                  ? (ja ? "ホワイトリスト許可サーバーです。遅延なしで最優先マッチング対象になります。" : "Whitelisted priority server. Passes at 0ms for top matchmaking priority.")
+                  : (ja ? "現在のルールではブロック対象外（EU外サーバー等）です。厳格ホワイトリストをONにすると自動ブロックできます。" : "Not matched by EU ban list (e.g. NA/SEA server). Turn ON Strict Whitelist to block all non-allowed UDP servers.")),
+            tip: isAllow
+              ? (ja ? "正常に許可されています！" : "Healthy allowed target!")
+              : (ja ? "厳格ホワイトリスト ON で未知の新サーバーも完全遮断できます。" : "Enable Strict Whitelist to auto-block any future FACEIT server.")
+          };
+        } else {
+          const nDrop = peers.filter(x => x.verdict === "drop" || x.verdict === "delay").length;
+          const nAllow = peers.filter(x => String(x.action || "").startsWith("BYPASS")).length;
+          info = {
+            title: ja ? "ライブ FACEIT 監視" : "LIVE FACEIT RADAR",
+            status: ac.detected ? "good" : "warn",
+            badge: ac.detected ? `AC #${ac.wave_count || 1}` : "WAITING AC",
+            node: `${peers.length} ${ja ? "台のサーバーを検出" : "servers detected"}`,
+            stats: `BAN: ${nDrop}  |  ALLOW: ${nAllow}  |  Strict: ${st.strict_whitelist ? "ON" : "OFF"}`,
+            q: ja ? "リアルタイム通信マップ" : "Live Probe Visualization",
+            why: ja
+              ? "FACEIT アンチチート（faceitservice.exe）が送信する UDP 27015 測定波をリアルタイムに地図へ描画しています。赤線 = ブロック中、緑線 = 0ms許可。"
+              : "Real-time map of FACEIT Anti-Cheat (faceitservice.exe) UDP 27015 ping probes. Red arcs = blocked/delayed, Green arcs = allowed at 0ms.",
+            tip: ja
+              ? "下のサーバーボタンまたは地図上の点をクリックすると詳細を確認できます。"
+              : "Click any server pill below or dot on the map to inspect its live verdict."
+          };
+        }
+      } else {
+        const d = window._routeMapData || {};
+        info = analyzeHopReason(d.points || [], sel, d.view || "main", d);
+      }
       document.getElementById("mapInspTitle").textContent = info.title;
       const badgeEl = document.getElementById("mapInspBadge");
       badgeEl.textContent = info.badge;
@@ -2845,7 +3512,8 @@
       renderFullMapHud();
     }
 
-    function openFullMap() {
+    function openFullMap(mode) {
+      window._fullMapMode = mode === "live" ? "live" : "trace";
       window._fullMapOpen = true;
       document.getElementById("fullMapModal").classList.add("open");
       renderFullMapHud();
@@ -2924,11 +3592,24 @@
         }
         if (hit >= 0) {
           const p = c._lastProjected[hit];
-          tip.innerHTML =
-            `<div style="color:#fff; font-weight:800; margin-bottom:2px;">Hop #${p.hop} — ${p.fullLoc}</div>` +
-            `<div style="color:#9ca3af;">IP: <span style="color:#eee;">${p.ip}</span> | RTT: <span style="color:${(p.rtt_ms || 0) >= 120 ? "#f87171" : "#4ade80"};">${p.rtt_ms != null ? p.rtt_ms + "ms" : "*"}</span></div>` +
-            (p.rdns ? `<div style="color:#60a5fa; font-size:10px;">rDNS: ${p.rdns}</div>` : "") +
-            `<div style="color:#6b7280; font-size:10px;">GPS: ${p.lat.toFixed(2)}, ${p.lon.toFixed(2)}</div>`;
+          if (p.isLivePeer) {
+            const rttLine = !p.isBad && p.measured_rtt_ms != null
+              ? `<div style="color:#9ca3af;">Ping: <span style="color:${p.measured_rtt_ms >= 130 ? "#f87171" : "#4ade80"}; font-weight:700;">${Math.round(p.measured_rtt_ms)}ms</span></div>`
+              : "";
+            tip.innerHTML =
+              `<div style="color:#fff; font-weight:800; margin-bottom:2px;">${p.location}</div>` +
+              `<div style="color:#9ca3af;">IP: <span style="color:#eee;">${p.ip}:${p.port || 0}</span></div>` +
+              rttLine +
+              `<div style="color:${p.col}; font-weight:700;">${p.action}</div>` +
+              `<div style="color:#6b7280; font-size:10px;">Last seen ${Math.round(p.last_seen_ago_sec || 0)}s ago</div>`;
+          } else {
+            const hideHop = window._privacyMode && hit === 0;
+            tip.innerHTML =
+              `<div style="color:#fff; font-weight:800; margin-bottom:2px;">Hop #${p.hop} — ${hideHop ? "ISP Exit (Hidden)" : p.fullLoc}</div>` +
+              `<div style="color:#9ca3af;">IP: <span style="color:#eee;">${hideHop ? "xxx.xxx.xxx.xxx" : p.ip}</span> | RTT: <span style="color:${(p.rtt_ms || 0) >= 120 ? "#f87171" : "#4ade80"};">${p.rtt_ms != null ? p.rtt_ms + "ms" : "*"}</span></div>` +
+              (!hideHop && p.rdns ? `<div style="color:#60a5fa; font-size:10px;">rDNS: ${p.rdns}</div>` : "") +
+              (hideHop ? "" : `<div style="color:#6b7280; font-size:10px;">GPS: ${p.lat.toFixed(2)}, ${p.lon.toFixed(2)}</div>`);
+          }
           tip.style.display = "block";
           tip.style.left = Math.min(rect.width - 210, mx + 14) + "px";
           tip.style.top = Math.max(8, my - 58) + "px";
@@ -2974,7 +3655,7 @@
       const radar = document.getElementById("mapFxRadar");
       if (!radar) return;
       const proj = window._fullMapCam._lastProjected || [];
-      if (window._fullMapOpen && !window._fullMapCam.dragging && proj.length > 0) {
+      if (window._fullMapOpen && !window._fullMapCam.dragging && window._fullMapMode !== "live" && proj.length > 0) {
         const pEnd = proj[proj.length - 1];
         radar.style.setProperty("--rx", `${pEnd.x}px`);
         radar.style.setProperty("--ry", `${pEnd.y}px`);
@@ -3001,8 +3682,9 @@
         if (window._fullMapCam.dragging || !arcs.length) {
           dots.forEach(d => { if (d) d.style.display = "none"; });
         } else {
-          const phase = (now / 3600) % 1;
           const total = arcs.length;
+          const cycleMs = window._fullMapMode === "live" ? Math.max(9000, total * 2400) : 3600;
+          const phase = (now / cycleMs) % 1;
           for (let k = 0; k < dots.length; k++) {
             const d = dots[k];
             if (!d) continue;
@@ -3057,7 +3739,11 @@
           if (fCanvas && fCanvas._cssW) {
             const c = window._fullMapCam;
             const bgCtx = window._fullMapBgCache.getContext("2d");
-            drawWorldRoute(bgCtx, fCanvas._cssW, fCanvas._cssH, window._routeMapData, 0.35, false, c);
+            if (window._fullMapMode === "live") {
+              drawLiveFaceitMap(bgCtx, fCanvas._cssW, fCanvas._cssH, c);
+            } else {
+              drawWorldRoute(bgCtx, fCanvas._cssW, fCanvas._cssH, window._routeMapData, 0.35, false, c);
+            }
             const fCtx = fCanvas.getContext("2d");
             fCtx.drawImage(window._fullMapBgCache, 0, 0);
             syncDomRadarPos();
@@ -3088,13 +3774,51 @@
       });
     }
 
+    window._routeBaseline = null;
+
+    function toggleRouteBaseline() {
+      if (window._routeBaseline) {
+        window._routeBaseline = null;
+        renderFullMapHud();
+        scheduleMapRedraw();
+        showToast(currentLang === "ja" ? "ベースライン比較をクリアしました" : "Cleared baseline comparison");
+        return;
+      }
+      const d = window._routeMapData || {};
+      if (!d.points || !d.points.length || !d.gcSegs || !d.gcSegs.length) {
+        showToast(currentLang === "ja" ? "先に Trace を実行してください" : "Run Trace first before saving baseline");
+        return;
+      }
+      const last = d.points[d.points.length - 1];
+      window._routeBaseline = {
+        view: d.view || "main",
+        ping_ms: last ? last.rtt_ms : null,
+        distKm: d.distKm || 0,
+        gcSegs: d.gcSegs.map(s => ({ coords: s.coords }))
+      };
+      renderFullMapHud();
+      scheduleMapRedraw();
+      showToast(
+        currentLang === "ja"
+          ? `ベースライン保存 (${last?.rtt_ms ?? "?"}ms) — ExitLag等を切替えて再Traceで比較できます！`
+          : `Baseline saved (${last?.rtt_ms ?? "?"}ms) — toggle ExitLag/VPN and re-Trace to compare!`
+      );
+    }
+
     async function saveRouteMapPng() {
+      const isLive = window._fullMapOpen && window._fullMapMode === "live";
       const data = window._routeMapData || {};
-      if (!data.points || !data.points.length) {
+      if (isLive) {
+        const peers = getLiveFaceitPeers();
+        if (!peers.length) {
+          showToast(currentLang === "ja" ? "まだライブサーバーが検出されていません" : "No live FACEIT servers detected yet");
+          return;
+        }
+      } else if (!data.points || !data.points.length) {
         showToast(currentLang === "ja" ? "まだマップに表示できるホップがありません" : "No geolocated hops to export yet");
         return;
       }
-      showToast(currentLang === "ja" ? "高画質マップ画像を生成中..." : "Rendering HD route map PNG...");
+      showToast(currentLang === "ja" ? "高画質マップ画像を生成中..." : "Rendering HD map PNG...");
       const W = 1280, H = 680;
       const vpGeom = getMapViewport(W, H, null, true);
       const z = Math.max(1, Math.min(8, Math.round(Math.log2(vpGeom.worldPx / 256))));
@@ -3118,15 +3842,19 @@
       off.width = W;
       off.height = H;
       const ctx = off.getContext("2d");
-      drawWorldRoute(ctx, W, H, data, 0.5, true, null);
+      if (isLive) {
+        drawLiveFaceitMap(ctx, W, H, null, true);
+      } else {
+        drawWorldRoute(ctx, W, H, data, 0.5, true, null);
+      }
       const url = off.toDataURL("image/png");
       const a = document.createElement("a");
       a.href = url;
-      a.download = `pathfinder-route-${data.view || "main"}.png`;
+      a.download = isLive ? "pathfinder-live-faceit.png" : `pathfinder-route-${data.view || "main"}.png`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
-      showToast(currentLang === "ja" ? "高画質ルート画像を保存しました！" : "Saved high-res route map PNG!");
+      showToast(currentLang === "ja" ? "高画質マップ画像を保存しました！" : "Saved high-res map PNG!");
     }
 
     function closeTraceBox() {
@@ -3189,15 +3917,22 @@
 
     async function selectTraceView(which) {
       window._traceView = ["main", "alt", "nsk"].includes(which) ? which : "main";
-      // NSK is a separate on-demand trace: auto-run once on first click, then stay cached for session
-      if (window._traceView === "nsk") {
-        const nskTr = latestStatus?.vvo_probe?.traces?.nsk || {};
-        const hasNsk = Boolean((nskTr.hops && nskTr.hops.length) || nskTr.summary || nskTr.running);
-        if (!hasNsk) {
-          const res = await api("POST", "/trace-vvo", { target: "nsk" });
+      const traces = latestStatus?.vvo_probe?.traces || {};
+      const curTr = traces[window._traceView] || {};
+      const hasData = Boolean((curTr.hops && curTr.hops.length) || curTr.summary || curTr.running);
+      if (!hasData) {
+        try {
+          const target = window._traceView === "nsk" ? "nsk" : "both";
+          const res = await api("POST", "/trace-vvo", { target });
           render(res.status);
-          showToast(currentLang === "ja" ? "ノヴォシビルスク経路を計測中..." : "Tracing Novosibirsk route...");
+          showToast(
+            target === "nsk"
+              ? (currentLang === "ja" ? "ノヴォシビルスク経路を計測中..." : "Tracing Novosibirsk route...")
+              : (currentLang === "ja" ? "Main & Alt の経路を同時計測中..." : "Tracing Main & Alt routes in parallel...")
+          );
           return;
+        } catch (e) {
+          showToast("Trace error: " + e.message);
         }
       }
       if (latestStatus) render(latestStatus);
@@ -3208,13 +3943,17 @@
       if (!window._traceView) window._traceView = "main";
       document.getElementById("traceBox").classList.add("open");
       const target = window._traceView === "nsk" ? "nsk" : "both";
-      const res = await api("POST", "/trace-vvo", { target });
-      render(res.status);
-      showToast(
-        target === "nsk"
-          ? (currentLang === "ja" ? "ノヴォシビルスク経路を再計測中..." : "Re-tracing Novosibirsk route...")
-          : (currentLang === "ja" ? "Main & Alt の経路を同時計測中..." : "Tracing Main & Alt routes in parallel...")
-      );
+      try {
+        const res = await api("POST", "/trace-vvo", { target });
+        render(res.status);
+        showToast(
+          target === "nsk"
+            ? (currentLang === "ja" ? "ノヴォシビルスク経路を再計測中..." : "Re-tracing Novosibirsk route...")
+            : (currentLang === "ja" ? "Main & Alt の経路を同時計測中..." : "Tracing Main & Alt routes in parallel...")
+        );
+      } catch (e) {
+        showToast("Trace error: " + e.message);
+      }
     }
 
     async function traceVvoNow() {
@@ -3372,16 +4111,36 @@
       }
     }
 
-    async function toggleAllowNovosibirsk(allow) {
-      const mode = allow ? "remove" : "add";
-      const res = await api("POST", "/rules", {
-        target: "delayed_cities",
-        mode,
-        values: ["Novosibirsk"],
+    async function toggleStrictWhitelist(enabled) {
+      const res = await api("POST", "/toggle", {
+        strict_whitelist: enabled,
+        global_enabled: true,
         save: true
       });
       render(res.status);
-      showToast(allow ? "Novosibirsk -> 0ms (ALLOWED)" : "Novosibirsk -> DELAYED");
+      showToast(enabled ? "Strict Whitelist: ON (VDK/NSK only)" : "Strict Whitelist: OFF");
+    }
+
+    async function toggleAllowNovosibirsk(allow) {
+      if (allow) {
+        await api("POST", "/rules", {
+          target: "delayed_cities", mode: "remove", values: ["Novosibirsk"], save: false
+        });
+        const res = await api("POST", "/rules", {
+          target: "bypass_cities", mode: "add", values: ["Novosibirsk"], save: true
+        });
+        render(res.status);
+        showToast("Novosibirsk -> 0ms (ALLOWED)");
+      } else {
+        await api("POST", "/rules", {
+          target: "bypass_cities", mode: "remove", values: ["Novosibirsk"], save: false
+        });
+        const res = await api("POST", "/rules", {
+          target: "delayed_cities", mode: "add", values: ["Novosibirsk"], save: true
+        });
+        render(res.status);
+        showToast("Novosibirsk -> BAN");
+      }
     }
 
     async function toggleRegion(kind, name, isDelayed) {
