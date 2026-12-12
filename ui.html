@@ -1505,9 +1505,18 @@
         </table>
       </div>
 
-      <button type="button" class="btn btn-panic" id="btnPanic" onclick="panicReset()">
-        緊急リセット (PANIC 0ms)
-      </button>
+      <div class="row" style="gap:6px;">
+        <button type="button" class="btn btn-panic" id="btnPanic" style="flex:1;" onclick="panicReset()">
+          緊急リセット (PANIC 0ms)
+        </button>
+        <select id="panicResumeMin" class="select-input" title="Auto-Resume after PANIC">
+          <option value="0">Manual</option>
+          <option value="30">Auto 30m</option>
+          <option value="45">Auto 45m</option>
+          <option value="60">Auto 60m</option>
+        </select>
+      </div>
+      <div id="panicTimerNote" style="display:none; text-align:center; font-family:monospace; font-size:10px; color:var(--yellow); margin-top:4px;"></div>
       <div id="tMatchWarn" class="match-warn">
         ⚠ マッチが見つかったら、忘れずにこのプログラムを終了してください！
       </div>
@@ -1548,6 +1557,53 @@
           </select>
           <button type="button" class="btn btn-sm" id="tBtnApply" onclick="applyDelaySettings()">適用</button>
         </div>
+
+        <div class="row" style="border-top: 1px solid #252525; padding-top: 8px; gap:6px;">
+          <span class="row-sub" style="white-space:nowrap;">Jitter ±ms</span>
+          <input id="jitterInput" type="number" min="0" max="500" class="num-input" style="width:58px;" value="0" />
+          <span class="row-sub" style="white-space:nowrap;">Loss %</span>
+          <input id="lossInput" type="number" min="0" max="100" class="num-input" style="width:52px;" value="0" />
+          <button type="button" class="btn btn-sm" onclick="applyJitterLoss()">Set</button>
+        </div>
+
+        <div class="row" style="border-top: 1px solid #252525; padding-top: 8px; gap:6px;">
+          <span class="row-sub" style="flex:1;">NSK Soft Delay (ms, 0=normal)</span>
+          <input id="nskSoftInput" type="number" min="0" max="3000" step="20" class="num-input" style="width:68px;" value="0" />
+          <button type="button" class="btn btn-sm" onclick="applyNskSoftDelay()">Set</button>
+        </div>
+
+        <div class="row" style="border-top: 1px solid #252525; padding-top: 8px;">
+          <div class="row-info">
+            <div class="row-title">
+              <span>Dry-Run (Shadow Mode)</span>
+              <span id="dryRunBadge" class="ping-badge neutral">OFF</span>
+            </div>
+            <div class="row-sub">Log DROP/DELAY verdicts without actually delaying or dropping packets</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="dryRunSwitch" onchange="toggleDryRun(this.checked)" />
+            <span class="slider"></span>
+          </label>
+        </div>
+      </div>
+
+      <div class="section-title">Custom Profiles (VDK / NSK only)</div>
+      <div class="card">
+        <div id="customProfilesList" class="chip-list"></div>
+        <div class="row">
+          <input id="profileNameInput" class="text-input" placeholder="e.g. Solo VDK Strict" />
+          <button type="button" class="btn btn-sm" onclick="saveCustomProfile()">Save</button>
+        </div>
+      </div>
+
+      <div class="section-title">Config Backup &amp; Cache</div>
+      <div class="card">
+        <div class="row" style="gap:6px;">
+          <button type="button" class="btn btn-sm" style="flex:1;" onclick="exportConfigBackup()">Export config.json</button>
+          <button type="button" class="btn btn-sm" style="flex:1;" onclick="document.getElementById('cfgImportFile').click()">Import Backup</button>
+          <input id="cfgImportFile" type="file" accept=".json" style="display:none;" onchange="importConfigBackup(this)" />
+        </div>
+        <button type="button" class="btn btn-sm" onclick="clearGeoipCache()">Clear GeoIP Cache (geoip_cache.json)</button>
       </div>
 
       <div class="section-title" id="tSecCustom">カスタムルール追加</div>
@@ -1653,6 +1709,7 @@
           </select>
           <select id="wgCidrMode" class="select-input" onchange="renderWgPreview()">
             <option value="subnets_24">/24</option>
+            <option value="subnets_22">/22 (agg)</option>
             <option value="ips">/32</option>
           </select>
         </div>
@@ -2320,6 +2377,41 @@
       if (document.activeElement !== dIn) dIn.value = st.extra_delay_ms;
       const dSel = document.getElementById("dirSelect");
       if (document.activeElement !== dSel) dSel.value = st.delay_direction;
+      const jIn = document.getElementById("jitterInput");
+      if (jIn && document.activeElement !== jIn) jIn.value = st.jitter_ms || 0;
+      const lIn = document.getElementById("lossInput");
+      if (lIn && document.activeElement !== lIn) lIn.value = st.loss_pct || 0;
+      const nskIn = document.getElementById("nskSoftInput");
+      if (nskIn && document.activeElement !== nskIn) nskIn.value = st.nsk_custom_delay_ms || 0;
+      const drSw = document.getElementById("dryRunSwitch");
+      if (drSw) drSw.checked = !!st.dry_run;
+      const drB = document.getElementById("dryRunBadge");
+      if (drB) {
+        drB.className = "ping-badge " + (st.dry_run ? "penalized" : "neutral");
+        drB.textContent = st.dry_run ? "SHADOW ON" : "OFF";
+      }
+      const pTimer = document.getElementById("panicTimerNote");
+      if (pTimer) {
+        const rem = Number(st.panic_resume_in_sec || 0);
+        if (rem > 0) {
+          const mm = String(Math.floor(rem / 60)).padStart(2, "0");
+          const ss = String(rem % 60).padStart(2, "0");
+          pTimer.textContent = `⏳ Auto-Resume active in ${mm}:${ss}`;
+          pTimer.style.display = "block";
+        } else {
+          pTimer.style.display = "none";
+        }
+      }
+      const pList = document.getElementById("customProfilesList");
+      if (pList) {
+        const profs = st.custom_profiles || [];
+        pList.innerHTML = profs.length
+          ? profs.map(p => {
+              const safe = String(p.name || "").replace(/'/g, "\\'");
+              return `<span class="chip" style="cursor:pointer;" onclick="applyCustomProfile('${safe}')">${p.name}<button type="button" onclick="event.stopPropagation(); deleteCustomProfile('${safe}')">&times;</button></span>`;
+            }).join("")
+          : `<span class="row-sub">No saved profiles yet</span>`;
+      }
       document.querySelectorAll(".preset-btn").forEach(b => {
         b.classList.toggle("active", Number(b.dataset.ms) === Number(st.extra_delay_ms));
       });
@@ -4797,7 +4889,17 @@
         box.textContent = "AllowedIPs = (waiting for servers...)";
         return;
       }
-      const list = (disc[region][field] || []).map(x => (field === "ips" ? `${x}/32` : x));
+      let list;
+      if (field === "subnets_22") {
+        const set22 = new Set();
+        (disc[region].subnets_24 || []).forEach(s => {
+          const m = String(s).match(/^(\d+)\.(\d+)\.(\d+)\./);
+          if (m) set22.add(`${m[1]}.${m[2]}.${parseInt(m[3], 10) & ~3}.0/22`);
+        });
+        list = Array.from(set22).sort();
+      } else {
+        list = (disc[region][field] || []).map(x => (field === "ips" ? `${x}/32` : x));
+      }
       box.textContent = list.length ? `AllowedIPs = ${list.join(", ")}` : "AllowedIPs = (empty)";
     }
 
@@ -5167,9 +5269,88 @@
     }
 
     async function panicReset() {
-      const res = await api("POST", "/panic", {});
+      const autoMin = parseInt(document.getElementById("panicResumeMin")?.value || "0", 10) || 0;
+      const res = await api("POST", "/panic", { auto_resume_min: autoMin });
       render(res.status);
-      showToast("PANIC RESET: 0ms + flushed");
+      showToast(autoMin > 0 ? `PANIC 0ms (Auto-Resume in ${autoMin}m)` : "PANIC RESET: 0ms + flushed");
+    }
+
+    async function applyJitterLoss() {
+      const jitter_ms = Math.max(0, parseInt(document.getElementById("jitterInput").value || "0", 10));
+      const loss_pct = Math.max(0, Math.min(100, parseInt(document.getElementById("lossInput").value || "0", 10)));
+      const res = await api("POST", "/toggle", { jitter_ms, loss_pct, save: true });
+      render(res.status);
+      showToast(`Applied Jitter ±${jitter_ms}ms / Loss ${loss_pct}%`);
+    }
+
+    async function applyNskSoftDelay() {
+      const nsk_custom_delay_ms = Math.max(0, parseInt(document.getElementById("nskSoftInput").value || "0", 10));
+      const res = await api("POST", "/toggle", { nsk_custom_delay_ms, save: true });
+      render(res.status);
+      showToast(nsk_custom_delay_ms > 0 ? `NSK Soft Delay: +${nsk_custom_delay_ms}ms` : "NSK Soft Delay: OFF");
+    }
+
+    async function toggleDryRun(enabled) {
+      const res = await api("POST", "/toggle", { dry_run: enabled, save: true });
+      render(res.status);
+      showToast(enabled ? "Dry-Run (Shadow Mode): ON" : "Dry-Run: OFF");
+    }
+
+    async function saveCustomProfile() {
+      const inp = document.getElementById("profileNameInput");
+      const name = (inp.value || "").trim();
+      if (!name) return;
+      const res = await api("POST", "/profiles", { action: "save", name });
+      inp.value = "";
+      render(res.status);
+      showToast(`Saved profile: ${name}`);
+    }
+
+    async function applyCustomProfile(name) {
+      const res = await api("POST", "/profiles", { action: "apply", name });
+      render(res.status);
+      showToast(`Applied profile: ${name}`);
+    }
+
+    async function deleteCustomProfile(name) {
+      const res = await api("POST", "/profiles", { action: "delete", name });
+      render(res.status);
+      showToast(`Deleted profile: ${name}`);
+    }
+
+    async function exportConfigBackup() {
+      const data = await api("GET", "/config/export");
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "pathfinder-config-backup.json";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast("Exported config.json backup!");
+    }
+
+    async function importConfigBackup(inputEl) {
+      const file = inputEl.files && inputEl.files[0];
+      if (!file) return;
+      try {
+        const data = JSON.parse(await file.text());
+        const res = await api("POST", "/config/import", data);
+        render(res.status);
+        showToast("Imported config backup!");
+      } catch (e) {
+        showToast("Import error: " + e.message);
+      } finally {
+        inputEl.value = "";
+      }
+    }
+
+    async function clearGeoipCache() {
+      const res = await api("POST", "/geoip/clear-cache", {});
+      render(res.status);
+      showToast(`Cleared ${res.cleared || 0} cached GeoIP entries`);
     }
 
     async function addCustomRule() {

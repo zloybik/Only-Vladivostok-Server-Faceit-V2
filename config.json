@@ -77,8 +77,12 @@
     "global_enabled": true,
     "ban_mode": "drop",
     "strict_whitelist": false,
+    "dry_run": false,
     "extra_delay_ms": 1000,
-    "delay_direction": "outbound"
+    "jitter_ms": 0,
+    "loss_pct": 0,
+    "delay_direction": "outbound",
+    "city_custom_delays": {}
   },
   "visual_ping": {
     "enabled": false,
@@ -99,8 +103,10 @@
   },
   "auto_safe": {
     "enabled": false,
-    "game_process": "cs2.exe"
+    "game_process": "cs2.exe",
+    "auto_resume_sec": 10
   },
+  "custom_profiles": [],
   "hotkeys": {
     "enabled": false,
     "panic": "",

@@ -22,6 +22,7 @@ import ipaddress
 import json
 import logging
 import os
+import random
 import re
 import signal
 import socket
@@ -836,6 +837,17 @@ class GeoIPResolver:
                 pass
             self._reader = None
 
+    def clear_cache(self) -> int:
+        with self._lock:
+            cleared = len(self._cache)
+            self._cache.clear()
+        try:
+            if self.cache_path and os.path.isfile(self.cache_path):
+                os.remove(self.cache_path)
+        except OSError:
+            pass
+        return cleared
+
 
 class _MIB_TCPROW_OWNER_PID(ctypes.Structure):
     _fields_ = [
@@ -1325,9 +1337,16 @@ class PolicyEngine:
         self.global_enabled: bool = True
         self.ban_mode: str = "delay"  # "delay" or "drop"
         self.strict_whitelist: bool = False
+        self.dry_run: bool = False
         self.extra_delay_ms: int = 1000
+        self.jitter_ms: int = 0
+        self.loss_pct: int = 0
         self.delay_direction: str = "outbound"
+        self.city_custom_delays: Dict[str, int] = {}
         self.rules_changed_ts: float = time.monotonic()
+        self.panic_resume_at: float = 0.0
+        self._pre_panic_ban_mode: str = "drop"
+        self._pre_panic_delay_ms: int = 1000
 
         self.bypass_cities: Set[str] = set()
         self.bypass_networks: List[ipaddress.IPv4Network] = []
@@ -1371,7 +1390,19 @@ class PolicyEngine:
                 bmode = "delay"
             self.ban_mode = bmode
             self.strict_whitelist = bool(delay_cfg.get("strict_whitelist", False))
+            self.dry_run = bool(delay_cfg.get("dry_run", False))
             self.extra_delay_ms = max(0, int(delay_cfg.get("extra_delay_ms", 1000)))
+            self.jitter_ms = max(0, min(500, int(delay_cfg.get("jitter_ms", 0))))
+            self.loss_pct = max(0, min(100, int(delay_cfg.get("loss_pct", 0))))
+            raw_cd = delay_cfg.get("city_custom_delays", {})
+            if isinstance(raw_cd, dict):
+                self.city_custom_delays = {
+                    _norm_geo_name(k): max(0, int(v))
+                    for k, v in raw_cd.items()
+                    if str(k).strip() and int(v) > 0
+                }
+            else:
+                self.city_custom_delays = {}
             direction = str(delay_cfg.get("delay_direction", "outbound")).lower()
             if direction not in ("split", "outbound", "inbound"):
                 direction = "outbound"
@@ -1432,6 +1463,13 @@ class PolicyEngine:
             if not self.global_enabled:
                 return 0, "pass", "PASS 0 ms (global_off)"
 
+            # Per-city custom soft delay (e.g. Novosibirsk +120ms) takes priority over global DROP
+            if city_l and city_l in self.city_custom_delays:
+                c_ms = self.city_custom_delays[city_l]
+                if c_ms > 0:
+                    prefix = "SHADOW DELAY" if self.dry_run else "DELAY"
+                    return c_ms, "delay", f"{prefix} +{c_ms} ms (soft:{geo.city})"
+
             if self.ban_mode == "delay" and self.extra_delay_ms <= 0:
                 return 0, "pass", "PASS 0 ms (0ms)"
 
@@ -1452,11 +1490,19 @@ class PolicyEngine:
 
             if matched_reason is not None:
                 if self.ban_mode == "drop":
-                    return 0, "drop", f"DROP 100% ({matched_reason})"
+                    prefix = "SHADOW DROP" if self.dry_run else "DROP 100%"
+                    return 0, "drop", f"{prefix} ({matched_reason})"
+                if self.loss_pct > 0 and random.random() * 100.0 < self.loss_pct:
+                    prefix = "SHADOW LOSS" if self.dry_run else "DROP SIM"
+                    return 0, "drop", f"{prefix} {self.loss_pct}% ({matched_reason})"
+                eff_ms = self.extra_delay_ms
+                if self.jitter_ms > 0:
+                    eff_ms = max(1, int(round(eff_ms + random.uniform(-self.jitter_ms, self.jitter_ms))))
+                prefix = "SHADOW DELAY" if self.dry_run else "DELAY"
                 return (
-                    self.extra_delay_ms,
+                    eff_ms,
                     "delay",
-                    f"DELAY +{self.extra_delay_ms} ms ({matched_reason})",
+                    f"{prefix} +{eff_ms} ms ({matched_reason})",
                 )
 
             return 0, "pass", "PASS 0 ms"
@@ -1473,15 +1519,41 @@ class PolicyEngine:
             return 0.0 if is_outbound else total_sec
         return total_sec / 2.0
 
-    def panic_reset(self) -> Dict[str, Any]:
+    def panic_reset(self, auto_resume_min: int = 0) -> Dict[str, Any]:
         with self._lock:
+            if self.global_enabled:
+                self._pre_panic_ban_mode = self.ban_mode
+                self._pre_panic_delay_ms = max(1000, self.extra_delay_ms)
             self.config.setdefault("delay", {})["global_enabled"] = False
             self.config["delay"]["extra_delay_ms"] = 0
             self.config["delay"]["ban_mode"] = "delay"
+            mins = max(0, min(240, int(auto_resume_min or 0)))
+            self.panic_resume_at = (time.monotonic() + mins * 60.0) if mins > 0 else 0.0
             self._rebuild()
         self._trigger_flush()
-        log.warning("PANIC RESET triggered: global_enabled=False, ban_mode=delay, extra_delay_ms=0, held packets flushed")
+        log.warning(
+            "PANIC RESET triggered: global_enabled=False, held packets flushed (auto_resume=%dm)",
+            mins,
+        )
         return self.status_snapshot()
+
+    def check_auto_resume(self) -> bool:
+        with self._lock:
+            if self.panic_resume_at <= 0.0 or time.monotonic() < self.panic_resume_at:
+                return False
+            self.panic_resume_at = 0.0
+            dcfg = self.config.setdefault("delay", {})
+            dcfg["global_enabled"] = True
+            dcfg["ban_mode"] = self._pre_panic_ban_mode or "drop"
+            dcfg["extra_delay_ms"] = self._pre_panic_delay_ms or 1000
+            self.rules_changed_ts = time.monotonic()
+            self._rebuild()
+        print(
+            f"\n{Ansi.BOLD}{Ansi.GREEN}AUTO-RESUME:{Ansi.RESET} "
+            f"PANIC timer expired -> filter re-armed ({self.ban_mode.upper()}).\n",
+            flush=True,
+        )
+        return True
 
     def apply_toggle(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         should_flush = False
@@ -1491,6 +1563,8 @@ class PolicyEngine:
                 new_global = bool(payload["global_enabled"])
                 if not new_global:
                     should_flush = True
+                else:
+                    self.panic_resume_at = 0.0
                 delay_cfg["global_enabled"] = new_global
 
             if "ban_mode" in payload:
@@ -1506,6 +1580,27 @@ class PolicyEngine:
                 if new_strict != self.strict_whitelist:
                     should_flush = True
                 delay_cfg["strict_whitelist"] = new_strict
+
+            if "dry_run" in payload:
+                new_dry = bool(payload["dry_run"])
+                if new_dry != self.dry_run:
+                    should_flush = True
+                delay_cfg["dry_run"] = new_dry
+
+            if "jitter_ms" in payload:
+                delay_cfg["jitter_ms"] = max(0, min(500, int(payload["jitter_ms"])))
+
+            if "loss_pct" in payload:
+                delay_cfg["loss_pct"] = max(0, min(100, int(payload["loss_pct"])))
+
+            if "nsk_custom_delay_ms" in payload:
+                nsk_ms = max(0, min(3000, int(payload["nsk_custom_delay_ms"])))
+                cd = delay_cfg.setdefault("city_custom_delays", {})
+                if nsk_ms > 0:
+                    cd["novosibirsk"] = nsk_ms
+                else:
+                    cd.pop("novosibirsk", None)
+                should_flush = True
 
             if "extra_delay_ms" in payload:
                 new_ms = max(0, int(payload["extra_delay_ms"]))
@@ -1670,18 +1765,117 @@ class PolicyEngine:
         if not quiet:
             log.info("Saved updated config to %s", self.config_path)
 
+    def manage_profiles(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        """Create/delete/apply custom profiles strictly limited to VDK & NSK."""
+        action = str(payload.get("action", "")).strip().lower()
+        name = str(payload.get("name", "")).strip()[:40]
+        with self._lock:
+            profiles = self.config.setdefault("custom_profiles", [])
+            if not isinstance(profiles, list):
+                profiles = []
+                self.config["custom_profiles"] = profiles
+
+            if action == "save":
+                if not name:
+                    raise ValueError("Profile name is required")
+                byp = {_norm_geo_name(c) for c in self.config.get("bypass_cities", [])}
+                dc = {_norm_geo_name(c) for c in self.config.get("delayed_rules", {}).get("cities", [])}
+                prof = {
+                    "name": name,
+                    "allow_vdk": ("vladivostok" in byp) or ("vladivostok" not in dc and not self.strict_whitelist),
+                    "allow_nsk": ("novosibirsk" in byp) or ("novosibirsk" not in dc and not self.strict_whitelist),
+                    "ban_mode": self.ban_mode,
+                    "extra_delay_ms": self.extra_delay_ms,
+                    "nsk_custom_delay_ms": self.city_custom_delays.get("novosibirsk", 0),
+                    "strict_whitelist": self.strict_whitelist,
+                    "dry_run": self.dry_run,
+                }
+                profiles[:] = [p for p in profiles if str(p.get("name", "")).lower() != name.lower()]
+                profiles.append(prof)
+                self.save_to_disk(quiet=True)
+            elif action == "delete":
+                profiles[:] = [p for p in profiles if str(p.get("name", "")).lower() != name.lower()]
+                self.save_to_disk(quiet=True)
+            elif action == "apply":
+                target = next((p for p in profiles if str(p.get("name", "")).lower() == name.lower()), None)
+                if target is None:
+                    raise ValueError(f"Profile not found: {name}")
+                # Enforce VDK/NSK-only constraint
+                byp = []
+                dc = [c for c in self.config.get("delayed_rules", {}).get("cities", []) if _norm_geo_name(c) not in ("vladivostok", "novosibirsk")]
+                if target.get("allow_vdk", True):
+                    byp.append("Vladivostok")
+                else:
+                    dc.append("Vladivostok")
+                if target.get("allow_nsk", False):
+                    byp.append("Novosibirsk")
+                else:
+                    dc.append("Novosibirsk")
+                self.config["bypass_cities"] = byp
+                self.config.setdefault("delayed_rules", {})["cities"] = dc
+                dcfg = self.config.setdefault("delay", {})
+                dcfg["global_enabled"] = True
+                dcfg["ban_mode"] = target.get("ban_mode", "drop")
+                dcfg["extra_delay_ms"] = int(target.get("extra_delay_ms", 1000))
+                dcfg["strict_whitelist"] = bool(target.get("strict_whitelist", False))
+                dcfg["dry_run"] = bool(target.get("dry_run", False))
+                nsk_ms = max(0, int(target.get("nsk_custom_delay_ms", 0)))
+                cd = dcfg.setdefault("city_custom_delays", {})
+                if nsk_ms > 0:
+                    cd["novosibirsk"] = nsk_ms
+                else:
+                    cd.pop("novosibirsk", None)
+                self.rules_changed_ts = time.monotonic()
+                self._rebuild()
+                self.save_to_disk(quiet=True)
+            else:
+                raise ValueError("action must be 'save', 'delete', or 'apply'")
+        self._trigger_flush()
+        return self.status_snapshot()
+
+    def export_backup(self) -> Dict[str, Any]:
+        with self._lock:
+            out = copy.deepcopy(self.config)
+            if "control" in out and isinstance(out["control"], dict):
+                out["control"] = {k: v for k, v in out["control"].items() if k != "auth_token"}
+            return out
+
+    def import_backup(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        if not isinstance(data, dict):
+            raise ValueError("Backup must be a JSON object")
+        with self._lock:
+            for key in ("delay", "auto_safe", "hotkeys", "custom_profiles", "bypass_cities", "delayed_rules"):
+                if key in data:
+                    self.config[key] = copy.deepcopy(data[key])
+            self.rules_changed_ts = time.monotonic()
+            self._rebuild()
+            self.save_to_disk()
+        self._trigger_flush()
+        return self.status_snapshot()
+
     def status_snapshot(self) -> Dict[str, Any]:
         with self._lock:
             delayed_cfg = self.config.get("delayed_rules", {})
+            rem_panic = (
+                max(0, int(round(self.panic_resume_at - time.monotonic())))
+                if self.panic_resume_at > 0.0
+                else 0
+            )
             return {
                 "global_enabled": self.global_enabled,
                 "ban_mode": self.ban_mode,
                 "strict_whitelist": self.strict_whitelist,
+                "dry_run": self.dry_run,
                 "extra_delay_ms": self.extra_delay_ms,
+                "jitter_ms": self.jitter_ms,
+                "loss_pct": self.loss_pct,
+                "nsk_custom_delay_ms": self.city_custom_delays.get("novosibirsk", 0),
                 "delay_direction": self.delay_direction,
+                "panic_resume_in_sec": rem_panic,
                 "rules_changed_ago_sec": round(
                     max(0.0, time.monotonic() - self.rules_changed_ts), 1
                 ),
+                "custom_profiles": copy.deepcopy(self.config.get("custom_profiles", [])),
                 "bypass_cities": list(self.config.get("bypass_cities", [])),
                 "bypass_ips": list(self.config.get("bypass_ips", [])),
                 "delayed_rules": {
@@ -2180,6 +2374,10 @@ class WinDivertInterceptor:
                     measured_rtt_ms=measured_rtt,
                     enriched=False,
                 )
+
+            if self.engine.dry_run:
+                self._safe_send(packet)
+                continue
 
             if verdict == "drop":
                 self._packets_dropped += 1
@@ -3032,6 +3230,8 @@ class AutoSafeWatcher:
             acfg = self._config.get("auto_safe", {})
             self.enabled = bool(acfg.get("enabled", False))
             self.game_process = str(acfg.get("game_process", "cs2.exe")).strip().lower() or "cs2.exe"
+            self.auto_resume_sec = max(0, min(120, int(acfg.get("auto_resume_sec", 10))))
+            self._exited_ts: float = 0.0
 
     def update(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         with self._lock:
@@ -3067,20 +3267,27 @@ class AutoSafeWatcher:
                     self._engine.apply_toggle({"global_enabled": False, "save": False})
                     with self._lock:
                         self.paused_by_game = True
+                        self._exited_ts = 0.0
                     print(
                         f"\n{Ansi.BOLD}{Ansi.YELLOW}AUTO-SAFE:{Ansi.RESET} "
                         f"{proc_name} detected -> filter paused (0 ms).\n",
                         flush=True,
                     )
                 elif not running and was_paused:
-                    self._engine.apply_toggle({"global_enabled": True, "save": False})
-                    with self._lock:
-                        self.paused_by_game = False
-                    print(
-                        f"\n{Ansi.BOLD}{Ansi.GREEN}AUTO-SAFE:{Ansi.RESET} "
-                        f"{proc_name} exited -> filter re-armed.\n",
-                        flush=True,
-                    )
+                    now_t = time.monotonic()
+                    if self._exited_ts <= 0.0:
+                        self._exited_ts = now_t
+                    if (now_t - self._exited_ts) >= self.auto_resume_sec:
+                        self._engine.apply_toggle({"global_enabled": True, "save": False})
+                        with self._lock:
+                            self.paused_by_game = False
+                            self._exited_ts = 0.0
+                        print(
+                            f"\n{Ansi.BOLD}{Ansi.GREEN}AUTO-SAFE:{Ansi.RESET} "
+                            f"{proc_name} exited ({self.auto_resume_sec}s cooldown) -> filter re-armed.\n",
+                            flush=True,
+                        )
+            self._engine.check_auto_resume()
 
             self._stop_event.wait(timeout=1.0)
 
@@ -3395,6 +3602,8 @@ def make_control_handler(
                     200,
                     {"ok": True, "status": self._full_status(engine.status_snapshot())},
                 )
+            elif path == "/config/export":
+                self._send_json(200, engine.export_backup())
             else:
                 self._send_json(404, {"error": f"Unknown route: GET {path}"})
 
@@ -3405,7 +3614,7 @@ def make_control_handler(
             try:
                 payload = self._read_json()
                 if path in ("/panic", "/reset"):
-                    snap = engine.panic_reset()
+                    snap = engine.panic_reset(auto_resume_min=int(payload.get("auto_resume_min", 0) or 0))
                     self._send_json(
                         200,
                         {
@@ -3542,12 +3751,34 @@ def make_control_handler(
                             "status": "ok" if engine.global_enabled else "warn",
                             "label": "Filter Engine",
                             "detail": (
-                                f"ACTIVE ({engine.ban_mode.upper()}, Strict={'ON' if engine.strict_whitelist else 'OFF'})"
+                                f"{'DRY-RUN ' if engine.dry_run else ''}ACTIVE ({engine.ban_mode.upper()}, Strict={'ON' if engine.strict_whitelist else 'OFF'})"
                                 if engine.global_enabled
                                 else "PAUSED (0ms — all servers pass)"
                             ),
                         },
                     ]
+                    # IPv6 Leak Check (#6)
+                    has_global_v6 = False
+                    try:
+                        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET6):
+                            ip6 = ipaddress.IPv6Address(info[4][0].split("%")[0])
+                            if ip6.is_global:
+                                has_global_v6 = True
+                                break
+                    except Exception:
+                        pass
+                    checks.append(
+                        {
+                            "id": "ipv6",
+                            "status": "warn" if has_global_v6 else "ok",
+                            "label": "IPv6 Leak Guard",
+                            "detail": (
+                                "Global IPv6 active (disable IPv6 on NIC if EU servers leak)"
+                                if has_global_v6
+                                else "No global IPv6 leak detected"
+                            ),
+                        }
+                    )
                     fails = sum(1 for c in checks if c["status"] == "fail")
                     warns = sum(1 for c in checks if c["status"] == "warn")
                     grade = "S" if (fails == 0 and warns == 0) else ("A" if fails == 0 else ("B" if fails == 1 else "C"))
@@ -3562,6 +3793,22 @@ def make_control_handler(
                             },
                         },
                     )
+                elif path == "/geoip/clear-cache":
+                    cleared = interceptor.resolver.clear_cache()
+                    self._send_json(
+                        200,
+                        {
+                            "ok": True,
+                            "cleared": cleared,
+                            "status": self._full_status(engine.status_snapshot()),
+                        },
+                    )
+                elif path == "/profiles":
+                    snap = engine.manage_profiles(payload)
+                    self._send_json(200, {"ok": True, "status": self._full_status(snap)})
+                elif path == "/config/import":
+                    snap = engine.import_backup(payload)
+                    self._send_json(200, {"ok": True, "status": self._full_status(snap)})
                 elif path == "/update-geoip":
                     started = interceptor.resolver.update_mmdb_async()
                     self._send_json(
