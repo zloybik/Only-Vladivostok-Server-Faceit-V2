@@ -1919,6 +1919,10 @@
           <option value="grid">Offline Grid</option>
         </select>
         <button type="button" id="fmBtnCables" class="map-ctrl-btn active" title="Toggle individual Northeast Asia cables" onclick="toggleCablesPopover()">Cables ▾</button>
+        <button type="button" class="map-ctrl-btn" title="Focus camera on Northeast Asia (JP/KR/CN/TW/MN/VVO)" onclick="focusNortheastAsia()">Focus Asia</button>
+        <button type="button" id="fmBtnDayNight" class="map-ctrl-btn" title="Toggle real-time Day/Night terminator" onclick="toggleDayNight()">🌗</button>
+        <button type="button" id="fmBtnRings" class="map-ctrl-btn" title="Toggle 25ms/50ms/100ms fiber latency rings" onclick="togglePingRings()">Rings</button>
+        <button type="button" id="fmBtnRec" class="map-ctrl-btn" title="Record 5-second WebM clip of the map" onclick="recordMapClip5s()">🎥 5s</button>
         <input id="fmSearchInput" class="map-ctrl-btn" style="width:92px; text-align:left; cursor:text;" placeholder="Find node..." onkeydown="if(event.key==='Enter') searchMapNode(this.value)" />
         <button type="button" id="fmBtnWatermark" class="map-ctrl-btn" title="Set custom @watermark on exported PNGs" onclick="promptWatermark()">@Tag</button>
         <button type="button" id="fmBtnPrivacy" class="map-ctrl-btn" title="Streamer / Privacy Mode: hide your city & first-hop IP" onclick="togglePrivacyMode()">🔒 Privacy</button>
@@ -2840,72 +2844,163 @@
     window._watermarkTag = localStorage.getItem("pf_watermark") || "";
 
     const SUBSEA_CABLES = [
-      // Japan <-> Vladivostok (Subsea)
       {
         id: "rjcn",
         name: "RJCN (Naoetsu-Nakhodka | 900km)",
         kind: "subsea",
+        info: "Russia-Japan Cable Network | Owners: Rostelecom, KDDI | Length: ~900 km | RFS: 2008 | Typical RTT: 16-26ms",
         coords: [[138.24, 37.18], [136.5, 39.2], [134.8, 41.1], [132.89, 42.82]]
       },
       {
         id: "hscs",
         name: "HSCS (Sapporo-Vladivostok)",
         kind: "subsea",
+        info: "Hokkaido-Sakhalin Cable System | Owners: NTT, TTK | Length: ~570 km | RFS: 2008 | Typical RTT: 14-22ms",
         coords: [[141.32, 43.24], [138.2, 43.4], [135.1, 43.25], [131.89, 43.12]]
       },
-      // South Korea <-> Vladivostok & Japan (Subsea)
       {
         id: "rjk",
         name: "RJK (Busan-Vladivostok)",
         kind: "subsea",
+        info: "Russia-Japan-Korea Cable | Owners: Rostelecom, KT, KDDI | Length: ~1,700 km | Direct Korea-Far East path (~24-35ms)",
         coords: [[129.07, 35.18], [131.2, 38.0], [132.1, 40.8], [131.89, 43.12]]
       },
       {
         id: "kjcn",
         name: "KJCN (Busan-Fukuoka)",
         kind: "subsea",
+        info: "Korea-Japan Cable Network | Owners: KT, NTT, SoftBank | Length: ~500 km | Ultra-low latency KR-JP link (~8-14ms)",
         coords: [[129.07, 35.18], [129.7, 34.4], [130.4, 33.59]]
       },
-      // China <-> Korea & Japan (Subsea + Cross-Border Land)
       {
         id: "eac",
         name: "EAC / APCN-2 (Shanghai-Busan-Tokyo)",
         kind: "subsea",
+        info: "East Asia Crossing / APCN-2 | Major subsea ring linking Shanghai, Busan & Tokyo (~28-45ms)",
         coords: [[121.47, 31.23], [126.0, 33.2], [129.07, 35.18], [133.5, 33.2], [139.65, 35.68]]
       },
       {
         id: "cnru",
         name: "CN-RU Fiber (Beijing-Harbin-VVO)",
         kind: "land",
+        info: "China-Russia Cross-Border Fiber (Suifenhe / Harbin) | Owners: China Telecom, China Unicom, Rostelecom",
         coords: [[116.41, 39.90], [123.43, 41.80], [126.53, 45.80], [131.16, 44.39], [131.89, 43.12]]
       },
-      // Taiwan <-> Okinawa / Japan / Shanghai (Subsea)
       {
         id: "apg",
         name: "APG / TSE-1 (Taipei-Okinawa-Tokyo)",
         kind: "subsea",
+        info: "Asia Pacific Gateway | Owners: Chunghwa, NTT, KT, China Mobile | Taipei -> Okinawa -> Tokyo (~35-48ms)",
         coords: [[121.56, 25.03], [127.68, 26.21], [134.5, 31.2], [139.65, 35.68]]
       },
       {
         id: "twsh",
         name: "Taiwan Strait (Taipei-Shanghai)",
         kind: "subsea",
+        info: "TSE-1 / Strait Express | Direct Taiwan-Mainland subsea corridor (~18-28ms)",
         coords: [[121.56, 25.03], [122.4, 28.2], [121.47, 31.23]]
       },
-      // Mongolia <-> Siberia / Vladivostok & Beijing (Land)
       {
         id: "mnvvo",
         name: "Trans-Mongolian (Ulaanbaatar-VVO)",
         kind: "land",
+        info: "Trans-Mongolian Terrestrial Fiber | Ulaanbaatar -> Irkutsk -> Trans-Siberian -> Vladivostok (~55-75ms)",
         coords: [[106.91, 47.92], [104.30, 52.29], [113.50, 52.03], [127.54, 50.28], [135.08, 48.48], [131.89, 43.12]]
       },
       {
         id: "mncn",
         name: "Mongolia-China (Ulaanbaatar-Beijing)",
         kind: "land",
+        info: "Mongolia-China Cross-Border Fiber | Ulaanbaatar -> Erenhot -> Beijing (~25-40ms)",
         coords: [[106.91, 47.92], [111.98, 43.65], [116.41, 39.90]]
       }
     ];
+
+    const LANDING_STATIONS = [
+      { name: "Nakhodka CLS", lon: 132.89, lat: 42.82 },
+      { name: "Naoetsu CLS", lon: 138.24, lat: 37.18 },
+      { name: "Ishikari CLS", lon: 141.32, lat: 43.24 },
+      { name: "Busan CLS", lon: 129.07, lat: 35.18 },
+      { name: "Fukuoka CLS", lon: 130.40, lat: 33.59 },
+      { name: "Okinawa CLS", lon: 127.68, lat: 26.21 },
+      { name: "Taipei CLS", lon: 121.56, lat: 25.03 },
+      { name: "Shanghai CLS", lon: 121.47, lat: 31.23 }
+    ];
+
+    window._showDayNight = false;
+    window._showPingRings = false;
+    window._selectedCableInfo = "";
+
+    function toggleDayNight() {
+      window._showDayNight = !window._showDayNight;
+      const b = document.getElementById("fmBtnDayNight");
+      if (b) b.classList.toggle("active", window._showDayNight);
+      scheduleMapRedraw();
+    }
+
+    function togglePingRings() {
+      window._showPingRings = !window._showPingRings;
+      const b = document.getElementById("fmBtnRings");
+      if (b) b.classList.toggle("active", window._showPingRings);
+      scheduleMapRedraw();
+    }
+
+    function focusNortheastAsia() {
+      const canvas = document.getElementById("fullMapCanvas");
+      const w = (canvas && canvas._cssW) || 1000;
+      const h = (canvas && canvas._cssH) || 600;
+      const geom = getMapViewport(w, h, null, false);
+      const [nx, ny] = lonLatToNorm(126, 38);
+      const baseX = geom.defaultOx + nx * geom.baseWorld;
+      const baseY = geom.defaultOy + ny * geom.baseWorld;
+      const c = window._fullMapCam;
+      const nextScale = 3.2;
+      const [ntx, nty] = clampFullCam(w / 2 - baseX * nextScale, h / 2 - baseY * nextScale, nextScale);
+      c.scale = nextScale; c.tx = ntx; c.ty = nty;
+      c.targetScale = nextScale; c.targetTx = ntx; c.targetTy = nty;
+      scheduleMapRedraw();
+      showToast("Focused: Northeast Asia (JP / KR / CN / TW / MN / VVO)");
+    }
+
+    function showCableInfo(id) {
+      const cab = SUBSEA_CABLES.find(c => c.id === id);
+      if (!cab) return;
+      window._selectedCableInfo = cab.info;
+      renderCablesPopover();
+      showToast(cab.name);
+    }
+
+    function recordMapClip5s() {
+      const canvas = document.getElementById("fullMapCanvas");
+      if (!canvas || !canvas.captureStream || typeof MediaRecorder === "undefined") {
+        showToast("WebM recording not supported in this browser");
+        return;
+      }
+      const btn = document.getElementById("fmBtnRec");
+      if (btn) btn.textContent = "⏺ Rec...";
+      try {
+        const stream = canvas.captureStream(20);
+        const rec = new MediaRecorder(stream, { mimeType: "video/webm" });
+        const chunks = [];
+        rec.ondataavailable = e => { if (e.data && e.data.size > 0) chunks.push(e.data); };
+        rec.onstop = () => {
+          const blob = new Blob(chunks, { type: "video/webm" });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url; a.download = "pathfinder-radar-clip.webm";
+          document.body.appendChild(a); a.click(); document.body.removeChild(a);
+          URL.revokeObjectURL(url);
+          if (btn) btn.textContent = "🎥 5s";
+          showToast("Saved 5s WebM radar clip!");
+        };
+        rec.start();
+        if (window._fullMapMode === "live") replayLiveWave();
+        setTimeout(() => { try { rec.stop(); } catch (e) {} }, 5000);
+      } catch (e) {
+        if (btn) btn.textContent = "🎥 5s";
+        showToast("Record error: " + e.message);
+      }
+    }
 
     window._enabledCables = (() => {
       try {
@@ -2939,8 +3034,11 @@
         SUBSEA_CABLES.map(c => {
           const on = window._enabledCables[c.id] !== false;
           const dot = c.kind === "land" ? "#a78bfa" : "#22d3ee";
-          return `<label class="cable-opt"><input type="checkbox" ${on ? "checked" : ""} onchange="toggleSingleCable('${c.id}', this.checked)" /><span style="color:${dot};">●</span><span>${c.name}</span></label>`;
-        }).join("");
+          return `<label class="cable-opt"><input type="checkbox" ${on ? "checked" : ""} onchange="toggleSingleCable('${c.id}', this.checked)" /><span style="color:${dot};">●</span><span style="flex:1;">${c.name}</span><button type="button" class="mini-btn" style="padding:0 4px;" onclick="event.preventDefault(); showCableInfo('${c.id}')">i</button></label>`;
+        }).join("") +
+        (window._selectedCableInfo
+          ? `<div style="margin-top:6px; padding:5px 7px; background:#141824; border-left:2px solid #22d3ee; color:#bae6fd; font-size:9.5px; line-height:1.4;">${window._selectedCableInfo}</div>`
+          : "");
     }
 
     function toggleCablesPopover(force) {
@@ -3049,28 +3147,90 @@
     }
 
     function drawSubseaAndScale(ctx, W, H, toScreen, worldPx, topBar, viewH) {
+      // Real-time Solar Day/Night Terminator (#65)
+      if (window._showDayNight) {
+        const nowD = new Date();
+        const utcHours = nowD.getUTCHours() + nowD.getUTCMinutes() / 60;
+        const subSolarLon = (12 - utcHours) * 15;
+        const dayOfYear = Math.floor((nowD - new Date(nowD.getUTCFullYear(), 0, 0)) / 86400000);
+        const decl = 23.44 * Math.sin((2 * Math.PI * (dayOfYear - 81)) / 365) * Math.PI / 180;
+        ctx.save();
+        ctx.fillStyle = "rgba(4, 7, 16, 0.42)";
+        ctx.beginPath();
+        let first = true;
+        for (let lon = -180; lon <= 180; lon += 6) {
+          const ha = ((lon - subSolarLon) * Math.PI) / 180;
+          const latRad = Math.atan(-Math.cos(ha) / (Math.tan(decl) || 0.001));
+          const lat = Math.max(-80, Math.min(80, (latRad * 180) / Math.PI));
+          const [sx, sy] = toScreen(lon, lat);
+          if (first) { ctx.moveTo(sx, sy); first = false; }
+          else ctx.lineTo(sx, sy);
+        }
+        const nightSideY = decl >= 0 ? topBar + viewH : topBar;
+        const [ex] = toScreen(180, 0);
+        const [bx] = toScreen(-180, 0);
+        ctx.lineTo(ex, nightSideY);
+        ctx.lineTo(bx, nightSideY);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+      // Isochrone Fiber Latency Rings (#66)
+      if (window._showPingRings) {
+        const org = getLiveFaceitOrigin();
+        const [oxS, oyS] = toScreen(org.lon, org.lat);
+        const kmPerPx = 40075 * Math.cos((org.lat * Math.PI) / 180) / worldPx;
+        ctx.save();
+        [25, 50, 100].forEach(ms => {
+          const rPx = (ms * 100) / kmPerPx;
+          ctx.strokeStyle = ms === 25 ? "rgba(74,222,128,0.35)" : (ms === 50 ? "rgba(250,204,21,0.28)" : "rgba(248,113,113,0.22)");
+          ctx.setLineDash([4, 4]);
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.arc(oxS, oyS, rPx, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.fillStyle = "rgba(203,213,225,0.65)";
+          ctx.font = "bold 9px monospace";
+          ctx.fillText(`~${ms}ms`, oxS + rPx + 4, oyS + 3);
+        });
+        ctx.restore();
+      }
       for (const cab of SUBSEA_CABLES) {
         if (window._enabledCables && window._enabledCables[cab.id] === false) continue;
         const isLand = cab.kind === "land";
-          const col = isLand ? "rgba(167, 139, 250, 0.58)" : "rgba(34, 211, 238, 0.62)";
-          const pts = cab.coords.map(([lo, la]) => toScreen(lo, la));
-          ctx.save();
-          ctx.setLineDash(isLand ? [7, 4] : [4, 4]);
-          ctx.strokeStyle = col;
-          ctx.lineWidth = isLand ? 1.6 : 1.7;
-          ctx.beginPath();
-          pts.forEach(([x, y], i) => {
-            if (i === 0 || Math.abs(x - pts[i - 1][0]) > worldPx * 0.45) ctx.moveTo(x, y);
-            else ctx.lineTo(x, y);
-          });
-          ctx.stroke();
-          const mid = pts[Math.floor(pts.length / 2)];
-          if (worldPx > W * 1.75 && mid[0] > 0 && mid[0] < W && mid[1] > topBar && mid[1] < topBar + viewH) {
-            ctx.fillStyle = isLand ? "rgba(196, 181, 253, 0.9)" : "rgba(103, 232, 249, 0.9)";
-            ctx.font = "bold 9px monospace";
-            ctx.fillText(cab.name, mid[0] + 5, mid[1] - 4);
-          }
-          ctx.restore();
+        const col = isLand ? "rgba(167, 139, 250, 0.58)" : "rgba(34, 211, 238, 0.62)";
+        const pts = cab.coords.map(([lo, la]) => toScreen(lo, la));
+        ctx.save();
+        ctx.setLineDash(isLand ? [7, 4] : [4, 4]);
+        ctx.strokeStyle = col;
+        ctx.lineWidth = isLand ? 1.6 : 1.7;
+        ctx.beginPath();
+        pts.forEach(([x, y], i) => {
+          if (i === 0 || Math.abs(x - pts[i - 1][0]) > worldPx * 0.45) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+        const mid = pts[Math.floor(pts.length / 2)];
+        if (worldPx > W * 1.75 && mid[0] > 0 && mid[0] < W && mid[1] > topBar && mid[1] < topBar + viewH) {
+          ctx.fillStyle = isLand ? "rgba(196, 181, 253, 0.9)" : "rgba(103, 232, 249, 0.9)";
+          ctx.font = "bold 9px monospace";
+          ctx.fillText(cab.name, mid[0] + 5, mid[1] - 4);
+        }
+        ctx.restore();
+      }
+      // Cable Landing Stations (#63) when zoomed into Northeast Asia
+      if (worldPx > W * 2.1) {
+        ctx.save();
+        for (const cls of LANDING_STATIONS) {
+          const [cx, cy] = toScreen(cls.lon, cls.lat);
+          if (cx < 0 || cx > W || cy < topBar || cy > topBar + viewH) continue;
+          ctx.fillStyle = "#22d3ee";
+          ctx.fillRect(cx - 2.5, cy - 2.5, 5, 5);
+          ctx.fillStyle = "rgba(165, 243, 252, 0.85)";
+          ctx.font = "8.5px monospace";
+          ctx.fillText(cls.name, cx + 5, cy + 3);
+        }
+        ctx.restore();
       }
       // Shift+Click Ruler overlay (#16)
       if (window._mapRuler.length === 2) {
