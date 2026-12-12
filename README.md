@@ -81,11 +81,17 @@ Every GitHub Release includes **two packages** — pick whichever you prefer:
 
 ### What It Does (and Does NOT Do)
 - **What it does**: Uses Windows `WinDivert` (UDP-only filter, keeping FACEIT AC `TCP 443` auth untouched) + an offline MaxMind `GeoLite2-City.mmdb` database (with rate-limited HTTP city fallback + local cache) to **DROP (`100% loss / cqs: 0`, default)** or **DELAY (`+1000 ms`)** UDP ping probes to unwanted server regions for `faceitservice.exe` / `faceitclient.exe`. Always protects DNS (`UDP 53`) and `bypass_ips`.
-- **What it does NOT do**:
-  - Does **NOT** read or modify game memory.
-  - Does **NOT** inject DLLs or hook any process.
-  - Does **NOT** inspect or alter packet contents.
-  - Does **NOT** lag browsers, Discord, or other apps (`unmatched_action: "bypass"` -> `0 ms`).
+- **What it does NOT do (Safety & Transparency)**:
+  - Does **NOT** read, write, or scan `cs2.exe` or FACEIT Anti-Cheat memory.
+  - Does **NOT** inject DLLs, hook functions, or attach to any game or Anti-Cheat process.
+  - Does **NOT** stop, kill, restart, or tamper with `FACEITService` or any Anti-Cheat files/drivers.
+  - Does **NOT** inspect, decrypt, or modify packet payloads (routing decisions use only destination IPv4 + UDP port headers).
+  - Does **NOT** interfere with FACEIT Anti-Cheat authentication (`TCP 443`) or DNS (`UDP 53`).
+  - Does **NOT** install low-level keyboard hooks or keyloggers (optional Global Hotkeys are OFF & empty by default and use standard Windows `RegisterHotKey`).
+  - Does **NOT** ask for or access your FACEIT account, cookies, JWT tokens, or Steam credentials.
+  - Does **NOT** send analytics, telemetry, or personal data to any developer server (100% local on `127.0.0.1:9090`).
+  - Does **NOT** lag browsers, Discord, OBS, or other apps (`unmatched_action: "bypass"` -> `0 ms`).
+  - Does **NOT** leave permanent firewall rules or Windows changes behind (pressing `Ctrl+C` flushes all packets and cleanly unloads `WinDivert`).
 
 > [!IMPORTANT]
 > **Do not forget to close this program (`Ctrl+C` in the console) or click `PANIC RESET (0ms)` as soon as you find a match!**
@@ -143,7 +149,17 @@ python pc_ctl.py panic
 ブラウザ拡張機能では制御できなくなった FACEIT アンチチートのサーバー測定通信（`faceitservice.exe` / `faceitclient.exe`）を対象に、Windows の `WinDivert` とオフライン GeoIP データベース（`GeoLite2-City.mmdb`）を使って、**不要な地域のサーバーだけを DROP（100%ロス）または +1000ms 遅延させる**ローカルツールです。
 
 - **行うこと**: 対象プロセスの UDP 通信先 IP の地域を判別し、BAN 設定した地域だけをブロック/遅延します。ウラジオストク（優先 0ms）・ノボシビルスク（切替可）やブラウザ・Discord などの無関係なアプリは常に **0ms** のままです。
-- **行わないこと**: ゲームメモリの読取・改ざん、DLL インジェクト、通信内容の閲覧・書き換えは一切行いません。
+- **行わないこと（安全性・透明性）**:
+  - `cs2.exe` や FACEIT アンチチートのメモリ読取・書換・スキャンは**一切行いません**。
+  - DLL インジェクト、API フック、ゲーム／アンチチートプロセスへのアタッチは**一切行いません**。
+  - `FACEITService` やアンチチート本体・ドライバーの停止・再起動・改ざんは**一切行いません**。
+  - パケット内容（ペイロード）の閲覧・復号・書き換えは**一切行いません**（宛先 IPv4 と UDP ポートのヘッダのみ参照）。
+  - FACEIT アンチチートの認証通信（`TCP 443`）や DNS（`UDP 53`）には**一切干渉しません**。
+  - 低レベルキーボードフックやキーロガーは**一切組み込んでいません**（オプションのグローバルホットキーはデフォルト OFF・未設定で、Windows 標準の `RegisterHotKey` のみ使用）。
+  - FACEIT アカウント・Cookie・トークン・Steam 認証情報の入力や取得は**一切行いません**。
+  - 開発者サーバーへのテレメトリ送信・個人情報収集は**一切行いません**（`127.0.0.1:9090` 上で100%ローカル動作）。
+  - ブラウザ・Discord・OBS など無関係なアプリには**一切遅延をかけません**（常に `0ms` バイパス）。
+  - Windows ファイアウォール等の恒久的なシステム変更は**残しません**（`Ctrl+C` で終了すると即座にパケットを解放し `WinDivert` を安全にアンロードします）。
 
 ### 主な機能（`v2.1.0-beta`）
 - **厳格ホワイトリスト（VDK / NSK のみ）＆ 1クリックプロファイル / `PF2` 同期コード**: 許可都市以外の全 UDP を自動遮断。`VDK Only` / `VDK + NSK` / `Monitor 0ms` をワンクリック切替でき、フレンドと同期コードで設定を揃えることも可能です。
