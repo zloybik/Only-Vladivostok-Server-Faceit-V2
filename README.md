@@ -85,12 +85,18 @@ PATHFINDER operates **purely at the Windows network layer (WFP / WinDivert)** �
 
 | Anti-Cheat Check | PATHFINDER Behavior |
 |---|---|
-| **Process Memory (`ReadProcessMemory` / `WriteProcessMemory`)** | **Never touched.** Does not open handles to `cs2.exe` or `faceitclient.exe`. |
+| **Process Memory (`ReadProcessMemory` / `WriteProcessMemory`)** | **Never touched.** Does not open handles to `cs2.exe`, `faceitclient.exe`, or `FACEITService`. |
 | **DLL Injection / API Hooking / Overlay Injection** | **None.** The UI runs in your normal web browser (`127.0.0.1:9090`), never injected into CS2. |
-| **Kernel Driver Signing** | Uses the official **Microsoft-signed `WinDivert64.sys`** (standard WFP callout driver, not a custom unsigned driver). |
-| **FACEIT AC Auth & Heartbeat (`TCP 443`)** | **100% untouched.** Only filters UDP ping probes; never blocks or delays AC authentication. |
-| **CS2 / Steam / VAC Game Files** | **100% untouched.** Zero edits to game folders, configs, or launch options. |
-| **During Live Matches** | **Zero interference.** Close with `Ctrl+C` (or enable **Auto-Safe `cs2.exe`**) once a match is found so all game traffic runs natively at `0 ms`. |
+| **Kernel Driver Signing** | Uses only the official **Microsoft-signed `WinDivert64.sys`** (standard WFP callout driver, not an unsigned/custom rootkit driver). |
+| **`cs2.exe` Process Isolation** | **100% bypassed (`0 ms`).** Only `faceitservice.exe` / `faceitclient.exe` are in `target_processes`; `cs2.exe` traffic is never touched. |
+| **FACEIT AC Auth & Heartbeat (`TCP 443`)** | **100% untouched.** The WinDivert filter is UDP-only and never blocks, delays, or inspects AC authentication. |
+| **FACEIT AC Service & Binaries** | **Never tampered with.** Never kills, suspends, patches, or modifies `FACEITService` or any AC drivers/files. |
+| **CS2 / Steam / VAC Game Files** | **100% untouched.** Zero edits to game folders, VPKs, configs, or launch options. |
+| **Input / Mouse / Keyboard Hooks** | **Zero automation.** No `SendInput`, no recoil scripts, no low-level keyboard/mouse hooks (optional hotkeys are OFF by default and use standard Windows `RegisterHotKey`). |
+| **DirectX / Vulkan / Screen Reading** | **None.** Never hooks DX11/DX12/Vulkan or captures game frames/screenshots. |
+| **In-Game Match Traffic** | **Zero interference.** Match gameplay packets from `cs2.exe` pass natively at `0 ms` with zero modification. |
+| **During Live Matches** | **Optional to close.** Because `cs2.exe` is already bypassed at `0 ms`, closing is not strictly required — though you can still press `Ctrl+C` or enable **Auto-Safe** if you prefer zero background tools in-match. |
+| **Code Transparency** | **100% Open Source (`--noupx`).** No obfuscation or encrypted blobs — audit every line in `relay_server.py` or run directly from Python source (`start.bat`). |
 
 > [!NOTE]
 > *As with any third-party network utility, no developer can give a 100% official guarantee on FACEIT's behalf. PATHFINDER is 100% open-source so you can audit every line of `relay_server.py` yourself.*
@@ -173,12 +179,18 @@ PATHFINDER は **ExitLag・GearUP・Wireshark・Windows ファイアウォール
 
 | アンチチートが監視する項目 | PATHFINDER の挙動 |
 |---|---|
-| **プロセスメモリ読取・書換** | **一切なし。** `cs2.exe` や `faceitclient.exe` のメモリ・ハンドルを開きません。 |
+| **プロセスメモリ読取・書換** | **一切なし。** `cs2.exe` / `faceitclient.exe` / `FACEITService` のメモリやハンドルを開きません。 |
 | **DLL インジェクト / フック / 画面オーバーレイ注入** | **一切なし。** UI は通常のブラウザ（`127.0.0.1:9090`）で動作し、CS2 には注入されません。 |
-| **カーネルドライバーの署名** | **Microsoft 署名済みの公式 `WinDivert64.sys`** のみ使用（未署名ドライバー不使用）。 |
-| **FACEIT AC 認証・ハートビート（`TCP 443`）** | **完全に無干渉。** UDP の Ping 測定のみを対象とし、AC の認証通信は一切止めません。 |
-| **CS2 / Steam / VAC ゲームファイル** | **完全に無変更。** ゲームフォルダやコンフィグには一切触れません。 |
-| **試合中の動作** | **完全オフ推奨。** マッチが見つかったら `Ctrl+C` で終了（または **Auto-Safe `cs2.exe`** をON）することで、試合中は一切動作せず `0ms` のままプレイできます。 |
+| **カーネルドライバーの署名** | **Microsoft 署名済みの公式 `WinDivert64.sys`** のみ使用（未署名・独自ドライバー不使用）。 |
+| **`cs2.exe` プロセスの完全分離** | **完全バイパス（`0ms`）。** 対象は `faceitservice.exe` / `faceitclient.exe` のみで、`cs2.exe` の通信には一切干渉しません。 |
+| **FACEIT AC 認証・ハートビート（`TCP 443`）** | **完全に無干渉。** UDP のみを対象とし、AC の認証・維持通信は一切止めません。 |
+| **FACEIT AC サービス・ファイル** | **一切改ざんなし。** `FACEITService` や AC ドライバーの停止・パッチ・変更を行いません。 |
+| **CS2 / Steam / VAC ゲームファイル** | **完全に無変更。** ゲームフォルダ・VPK・コンフィグ・起動オプションには一切触れません。 |
+| **マウス／キーボード入力・マクロ** | **一切なし。** `SendInput`・リコイル制御・低レベルフック不使用（オプションのホットキーはデフォルトOFF・標準 `RegisterHotKey` のみ）。 |
+| **DirectX / Vulkan / 画面読み取り** | **一切なし。** 描画フックやゲーム画面のキャプチャを行いません。 |
+| **試合中のゲーム通信** | **一切無干渉。** `cs2.exe` の試合パケットは一切変更されず `0ms` のまま通過します。 |
+| **試合中の終了について** | **終了は任意（必須ではありません）。** `cs2.exe` は自動で `0ms` バイパスされるため起動したままでも問題ありませんが、気になる場合は `Ctrl+C` や **Auto-Safe** で一時停止できます。 |
+| **コードの透明性** | **100% オープンソース（`--noupx`）。** 難読化・暗号化なし。`relay_server.py` の全行を確認でき、ソース版（`start.bat`）からの直接実行も可能です。 |
 
 > [!NOTE]
 > *すべてのサードパーティ製ネットワークツールと同様、FACEIT 公式による 100% の保証はありませんが、本ツールは完全オープンソースのため `relay_server.py` の全コードを誰でも確認できます。*
