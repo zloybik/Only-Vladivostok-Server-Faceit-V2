@@ -122,9 +122,8 @@ PATHFINDER operates **purely at the Windows network layer (WFP / WinDivert)** �
   - Does **NOT** open any external/public network ports (the Web UI binds strictly to `127.0.0.1:9090`, unreachable from the internet).
   - Does **NOT** leave `WinDivert` loaded after exit (pressing `Ctrl+C` flushes all packets and cleanly unloads the signed `WinDivert64.sys` driver).
 
-> [!IMPORTANT]
-> **Do not forget to close this program (`Ctrl+C` in the console) or click `PANIC RESET (0ms)` as soon as you find a match!**
-> You can also enable **Auto-Safe (`cs2.exe`)**, set an **Auto-Resume timer**, or configure an optional **Global Hotkey** in the Process tab.
+> [!TIP]
+> **Closing during a match is optional.** Because `cs2.exe` is automatically bypassed at `0 ms`, you do not have to close PATHFINDER when a match starts — though if you prefer zero background tools while playing, you can press `Ctrl+C`, click `PANIC RESET (0ms)`, enable **Auto-Safe (`cs2.exe`)**, or use an optional **Global Hotkey** in the Process tab.
 
 > [!NOTE]
 > **Pings do NOT update instantly on FACEIT!**
@@ -227,9 +226,8 @@ PATHFINDER は **ExitLag・GearUP・Wireshark・Windows ファイアウォール
 - **充実の回線診断 ＆ 日本ISPサポート**: `Network Doctor`（IPv6・Wi-Fi 検出含む）、`DNS Race`、`MTU 1472`、`Bufferbloat`、`6リージョン比較`、最大5人対応の **パーティPing診断**、主要日本ISP（NURO光 / NTT / auひかり / SoftBank光）向け問い合わせテンプレート、ExitLag ハバロフスク経路リマインダーを搭載。
 - **配信者・上級者向け機能**: 4種のUIテーマ、`Mini-HUD`、`Ctrl+K` コマンドパレット、透明 **OBS オーバーレイ (`/obs`)**、オプションのグローバルホットキー（デフォルトOFF）。
 
-> [!IMPORTANT]
-> **マッチが見つかったら、忘れずにこのプログラムを終了（コンソールで `Ctrl+C`）または `緊急リセット (PANIC 0ms)` を押してください！**
-> プロセスタブの **Auto-Safe (`cs2.exe`)** やオプションのグローバルホットキーも利用できます。
+> [!TIP]
+> **マッチ中の終了は任意（必須ではありません）。** `cs2.exe` の通信は自動で `0ms` バイパスされるため、起動したままでも試合に影響しません。気になる場合は `Ctrl+C`、`緊急リセット (PANIC 0ms)`、プロセスタブの **Auto-Safe (`cs2.exe`)**、またはオプションのグローバルホットキーで一時停止できます。
 
 > [!NOTE]
 > **FACEIT 上の Ping 表示はすぐには更新されません！**
