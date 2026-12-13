@@ -80,6 +80,21 @@ Every GitHub Release includes **two packages** — pick whichever you prefer:
 
 ## English Guide
 
+### 🛡️ Is This Safe for FACEIT AC & VAC? (Technical Breakdown)
+PATHFINDER operates **purely at the Windows network layer (WFP / WinDivert)** — the exact same OS-level networking layer used by legitimate tools like **ExitLag, GearUP, Wireshark, and Windows Firewall**.
+
+| Anti-Cheat Check | PATHFINDER Behavior |
+|---|---|
+| **Process Memory (`ReadProcessMemory` / `WriteProcessMemory`)** | **Never touched.** Does not open handles to `cs2.exe` or `faceitclient.exe`. |
+| **DLL Injection / API Hooking / Overlay Injection** | **None.** The UI runs in your normal web browser (`127.0.0.1:9090`), never injected into CS2. |
+| **Kernel Driver Signing** | Uses the official **Microsoft-signed `WinDivert64.sys`** (standard WFP callout driver, not a custom unsigned driver). |
+| **FACEIT AC Auth & Heartbeat (`TCP 443`)** | **100% untouched.** Only filters UDP ping probes; never blocks or delays AC authentication. |
+| **CS2 / Steam / VAC Game Files** | **100% untouched.** Zero edits to game folders, configs, or launch options. |
+| **During Live Matches** | **Zero interference.** Close with `Ctrl+C` (or enable **Auto-Safe `cs2.exe`**) once a match is found so all game traffic runs natively at `0 ms`. |
+
+> [!NOTE]
+> *As with any third-party network utility, no developer can give a 100% official guarantee on FACEIT's behalf. PATHFINDER is 100% open-source so you can audit every line of `relay_server.py` yourself.*
+
 ### What It Does (and Does NOT Do)
 - **What it does**: Uses Windows `WinDivert` (UDP-only filter, keeping FACEIT AC `TCP 443` auth untouched) + an offline MaxMind `GeoLite2-City.mmdb` database (with rate-limited HTTP city fallback + local cache) to **DROP (`100% loss / cqs: 0`, default)** or **DELAY (`+1000 ms`)** UDP ping probes to unwanted server regions for `faceitservice.exe` / `faceitclient.exe`. Always protects DNS (`UDP 53`) and `bypass_ips`.
 - **What it does NOT do (Safety & Transparency — 100% Verifiable Open Source)**:
@@ -152,6 +167,21 @@ python pc_ctl.py panic
   <br />
   <sub><b>ルート比較レーダー（改善前 vs 改善後）:</b> ベースライン保存機能で、ISP の迂回ルート（破線）と直通海底ケーブル / ExitLag 適用後のルートを同じ地図上で比較できます（rDNS自動補正・ホップ解説パネル・高画質PNG保存・5秒WebM録画対応）。</sub>
 </p>
+
+### 🛡️ FACEIT アンチチート・VAC に対する安全性について（技術的な仕組み）
+PATHFINDER は **ExitLag・GearUP・Wireshark・Windows ファイアウォールと同じ Windows 標準のネットワーク層（WFP / WinDivert）** のみで動作します。ゲーム本体やアンチチート本体には一切触れません。
+
+| アンチチートが監視する項目 | PATHFINDER の挙動 |
+|---|---|
+| **プロセスメモリ読取・書換** | **一切なし。** `cs2.exe` や `faceitclient.exe` のメモリ・ハンドルを開きません。 |
+| **DLL インジェクト / フック / 画面オーバーレイ注入** | **一切なし。** UI は通常のブラウザ（`127.0.0.1:9090`）で動作し、CS2 には注入されません。 |
+| **カーネルドライバーの署名** | **Microsoft 署名済みの公式 `WinDivert64.sys`** のみ使用（未署名ドライバー不使用）。 |
+| **FACEIT AC 認証・ハートビート（`TCP 443`）** | **完全に無干渉。** UDP の Ping 測定のみを対象とし、AC の認証通信は一切止めません。 |
+| **CS2 / Steam / VAC ゲームファイル** | **完全に無変更。** ゲームフォルダやコンフィグには一切触れません。 |
+| **試合中の動作** | **完全オフ推奨。** マッチが見つかったら `Ctrl+C` で終了（または **Auto-Safe `cs2.exe`** をON）することで、試合中は一切動作せず `0ms` のままプレイできます。 |
+
+> [!NOTE]
+> *すべてのサードパーティ製ネットワークツールと同様、FACEIT 公式による 100% の保証はありませんが、本ツールは完全オープンソースのため `relay_server.py` の全コードを誰でも確認できます。*
 
 ### PATHFINDER とは？
 ブラウザ拡張機能では制御できなくなった FACEIT アンチチートのサーバー測定通信（`faceitservice.exe` / `faceitclient.exe`）を対象に、Windows の `WinDivert` とオフライン GeoIP データベース（`GeoLite2-City.mmdb`）を使って、**不要な地域のサーバーだけを DROP（100%ロス）または +1000ms 遅延させる**ローカルツールです。
