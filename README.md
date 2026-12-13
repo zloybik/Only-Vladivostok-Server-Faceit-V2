@@ -58,7 +58,7 @@ Every GitHub Release includes **two packages** — pick whichever you prefer:
 
 ### 🗺️ Interactive HD Radar & Northeast Asia Cartography
 - **Dual-Mode HD World Map (`Route Trace` ↔ `Live FACEIT`)**: Switch between interactive GeoIP traceroute visualization (`VVO Main .35`, `VVO Alt .160`, `NSK .199`, or any **`Custom IP`**) and live `UDP 27015` FACEIT AC probe monitoring with heatmap glow, layer filters (`BAN` / `ALLOW` / `PASS`), and **`▶ Replay`** wave animation.
-- **Northeast Asia Cables (`Cables ▾`)**: Individual checkboxes + info cards (`i`) for 10 real official cables linking **Japan, South Korea, China, Taiwan & Mongolia ↔ Vladivostok** (`RJCN`, `HSCS`, `RJK`, `KJCN`, `EAC/APCN-2`, `CN-RU Fiber`, `APG/TSE-1`, `Taiwan Strait`, `Trans-Mongolian`, `Mongolia-China`) + Cable Landing Stations & **`Focus Asia`** camera button.
+- **Northeast Asia & Trans-Eurasian Cables (`Cables ▾`)**: Individual checkboxes + info cards (`i`) for **24 real official cables** across 3 groups (**Japan, Korea & Far East**, **China, Taiwan & SEA**, **Russia & Trans-Eurasian** — `RJCN`, `HSCS`, `RJK`, `KJCN`, `C2C`, `FNAL`, `NCP`, `TPE`, `EAC/APCN-2`, `APG/TSE-1`, `SJC`, `SJC2`, `ASE`, `ADC`, `JUPITER`, `JGA-North`, `CN-RU`, `Trans-Mongolian`, `TEA`, `TTK Eurasia`, `DREAM`, `Far East FOCL`, etc.) + 15 Cable Landing Stations & **`Focus Asia`** camera button.
 - **Pro Map Tools**: 4 map styles (`Dark` / `Satellite` / `Topo` / `Offline Grid`), real-time **`🌗 Day/Night`** solar terminator, **`Rings`** (`25/50/100ms` fiber radius), **`Shift+Click` Fiber Ruler**, **Before/After Baseline Comparison**, **Async rDNS IATA POP Corrector**, **`@Tag` Watermark**, **HD PNG Export**, **`🎥 5s` WebM Clip Recorder**, and **Streamer `🔒 Privacy` Mode**.
 
 ### 🛡️ Network Filter, Profiles & Safety
@@ -82,17 +82,24 @@ Every GitHub Release includes **two packages** — pick whichever you prefer:
 
 ### What It Does (and Does NOT Do)
 - **What it does**: Uses Windows `WinDivert` (UDP-only filter, keeping FACEIT AC `TCP 443` auth untouched) + an offline MaxMind `GeoLite2-City.mmdb` database (with rate-limited HTTP city fallback + local cache) to **DROP (`100% loss / cqs: 0`, default)** or **DELAY (`+1000 ms`)** UDP ping probes to unwanted server regions for `faceitservice.exe` / `faceitclient.exe`. Always protects DNS (`UDP 53`) and `bypass_ips`.
-- **What it does NOT do (Safety & Transparency)**:
+- **What it does NOT do (Safety & Transparency — 100% Verifiable Open Source)**:
   - Does **NOT** read, write, or scan `cs2.exe` or FACEIT Anti-Cheat memory.
-  - Does **NOT** inject DLLs, hook functions, or attach to any game or Anti-Cheat process.
-  - Does **NOT** stop, kill, restart, or tamper with `FACEITService` or any Anti-Cheat files/drivers.
-  - Does **NOT** inspect, decrypt, or modify packet payloads (routing decisions use only destination IPv4 + UDP port headers).
-  - Does **NOT** interfere with FACEIT Anti-Cheat authentication (`TCP 443`) or DNS (`UDP 53`).
-  - Does **NOT** install low-level keyboard hooks or keyloggers (optional Global Hotkeys are OFF & empty by default and use standard Windows `RegisterHotKey`).
-  - Does **NOT** ask for or access your FACEIT account, cookies, JWT tokens, or Steam credentials.
-  - Does **NOT** send analytics, telemetry, or personal data to any developer server (100% local on `127.0.0.1:9090`).
-  - Does **NOT** lag browsers, Discord, OBS, or other apps (`unmatched_action: "bypass"` -> `0 ms`).
-  - Does **NOT** leave permanent firewall rules or Windows changes behind (pressing `Ctrl+C` flushes all packets and cleanly unloads `WinDivert`).
+  - Does **NOT** inject DLLs, hook APIs/functions, or attach a debugger to any game or Anti-Cheat process.
+  - Does **NOT** stop, kill, restart, patch, or tamper with `FACEITService` or any Anti-Cheat files/drivers.
+  - Does **NOT** touch, modify, or replace any Counter-Strike 2 / Steam / VAC game files, configs, or launch options.
+  - Does **NOT** affect in-game CS2 match gameplay, aim, hitreg, movement, or server tickrate (designed to be closed or reset via `PANIC 0ms` / `Auto-Safe` once a match is found).
+  - Does **NOT** interfere with FACEIT Anti-Cheat authentication (`TCP 443`), HTTPS traffic, or DNS (`UDP 53`).
+  - Does **NOT** install low-level keyboard/mouse hooks or keyloggers (optional Global Hotkeys are OFF & empty by default and use standard Windows `RegisterHotKey`).
+  - Does **NOT** ask for, read, or access your FACEIT account, browser cookies, JWT tokens, Discord tokens, or Steam credentials.
+  - Does **NOT** capture screenshots, monitor your screen, or access your microphone, webcam, or personal files.
+  - Does **NOT** send analytics, telemetry, crash dumps, or personal data to any developer server (100% local on `127.0.0.1:9090`).
+  - Does **NOT** run hidden background services, crypto miners, or persistent daemons after you close it.
+  - Does **NOT** enable Windows autostart behind your back (autostart is OFF by default and only toggled manually by you).
+  - Does **NOT** modify your Windows `hosts` file, system DNS settings, system proxy, or permanent Windows Firewall rules.
+  - Does **NOT** lag browsers, Discord, OBS, YouTube, or other apps (`unmatched_action: "bypass"` -> `0 ms`).
+  - Does **NOT** use code obfuscation, encrypted payloads, or UPX packing (`--noupx`; every single line is plain readable Python in `relay_server.py` and `ui.html` — or run `start.bat` directly from source).
+  - Does **NOT** open any external/public network ports (the Web UI binds strictly to `127.0.0.1:9090`, unreachable from the internet).
+  - Does **NOT** leave `WinDivert` loaded after exit (pressing `Ctrl+C` flushes all packets and cleanly unloads the signed `WinDivert64.sys` driver).
 
 > [!IMPORTANT]
 > **Do not forget to close this program (`Ctrl+C` in the console) or click `PANIC RESET (0ms)` as soon as you find a match!**
@@ -150,23 +157,30 @@ python pc_ctl.py panic
 ブラウザ拡張機能では制御できなくなった FACEIT アンチチートのサーバー測定通信（`faceitservice.exe` / `faceitclient.exe`）を対象に、Windows の `WinDivert` とオフライン GeoIP データベース（`GeoLite2-City.mmdb`）を使って、**不要な地域のサーバーだけを DROP（100%ロス）または +1000ms 遅延させる**ローカルツールです。
 
 - **行うこと**: 対象プロセスの UDP 通信先 IP の地域を判別し、BAN 設定した地域だけをブロック/遅延します。ウラジオストク（優先 0ms）・ノボシビルスク（切替可）やブラウザ・Discord などの無関係なアプリは常に **0ms** のままです。
-- **行わないこと（安全性・透明性）**:
+- **行わないこと（安全性・透明性 — 100%確認可能なオープンソース）**:
   - `cs2.exe` や FACEIT アンチチートのメモリ読取・書換・スキャンは**一切行いません**。
-  - DLL インジェクト、API フック、ゲーム／アンチチートプロセスへのアタッチは**一切行いません**。
-  - `FACEITService` やアンチチート本体・ドライバーの停止・再起動・改ざんは**一切行いません**。
-  - パケット内容（ペイロード）の閲覧・復号・書き換えは**一切行いません**（宛先 IPv4 と UDP ポートのヘッダのみ参照）。
-  - FACEIT アンチチートの認証通信（`TCP 443`）や DNS（`UDP 53`）には**一切干渉しません**。
-  - 低レベルキーボードフックやキーロガーは**一切組み込んでいません**（オプションのグローバルホットキーはデフォルト OFF・未設定で、Windows 標準の `RegisterHotKey` のみ使用）。
-  - FACEIT アカウント・Cookie・トークン・Steam 認証情報の入力や取得は**一切行いません**。
-  - 開発者サーバーへのテレメトリ送信・個人情報収集は**一切行いません**（`127.0.0.1:9090` 上で100%ローカル動作）。
-  - ブラウザ・Discord・OBS など無関係なアプリには**一切遅延をかけません**（常に `0ms` バイパス）。
-  - Windows ファイアウォール等の恒久的なシステム変更は**残しません**（`Ctrl+C` で終了すると即座にパケットを解放し `WinDivert` を安全にアンロードします）。
+  - DLL インジェクト、API フック、ゲーム／アンチチートプロセスへのアタッチ・デバッグ接続は**一切行いません**。
+  - `FACEITService` やアンチチート本体・ドライバーの停止・再起動・パッチ・改ざんは**一切行いません**。
+  - Counter-Strike 2 / Steam / VAC のゲームファイル・設定ファイル・起動オプションの書き換えは**一切行いません**。
+  - 試合中のゲームプレイ（エイム・当たり判定・挙動など）には**一切関与しません**（マッチ発見後は終了または `PANIC 0ms` / `Auto-Safe` で即解除）。
+  - FACEIT アンチチートの認証通信（`TCP 443`）、HTTPS 通信、DNS（`UDP 53`）には**一切干渉しません**。
+  - 低レベルキーボード／マウスフックやキーロガーは**一切組み込んでいません**（オプションのグローバルホットキーはデフォルト OFF・未設定で、Windows 標準の `RegisterHotKey` のみ使用）。
+  - FACEIT アカウント・ブラウザ Cookie・JWT トークン・Discord トークン・Steam 認証情報の入力や取得は**一切行いません**。
+  - 画面の監視・スクリーンショット取得・マイク／カメラ・個人ファイルへのアクセスは**一切行いません**。
+  - 開発者サーバーへのテレメトリ送信・クラッシュログ送信・個人情報収集は**一切行いません**（`127.0.0.1:9090` 上で100%ローカル動作）。
+  - 終了後に裏で動き続ける隠しサービス・マイニング・常駐プロセスは**一切残しません**。
+  - ユーザーに無断で Windows スタートアップへ登録することは**一切ありません**（自動起動はデフォルト OFF、手動切替のみ）。
+  - Windows の `hosts` ファイル・DNS 設定・プロキシ設定・ファイアウォール設定を恒久的に書き換えることは**一切ありません**。
+  - ブラウザ・Discord・OBS・YouTube など無関係なアプリには**一切遅延をかけません**（常に `0ms` バイパス）。
+  - コードの難読化・暗号化ペイロード・UPX 圧縮は**一切使用していません**（`--noupx`、`relay_server.py` と `ui.html` の全行をそのまま確認可能。不安な場合はソース版 `start.bat` から直接実行できます）。
+  - 外部・インターネット側へポートを公開することは**一切ありません**（Web UI は `127.0.0.1:9090` のローカル専用）。
+  - 終了後にドライバーを残すことは**ありません**（`Ctrl+C` で即座にパケットを解放し、署名済み `WinDivert64.sys` を安全にアンロードします）。
 
 ### 主な機能（`v2.1.1-beta`）
 - **Make Vladivostok Ping 1ms（複数IP / CIDR・プローブ応答モード対応・デフォルトON）**: Delayタブから複数IPやCIDR（例：`5.101.218.31, 5.101.218.35` / `5.101.218.0/24`）を指定でき、宛先ごとのNAT管理と **`Probe (0x01->0x02)`** / **`Raw Echo`** 切替、`Out | In | Probes | RTT` 統計に対応。
 - **厳格ホワイトリスト（VDK / NSK のみ）＆ 1クリックプロファイル / `PF2` 同期コード**: 許可都市以外の全 UDP を自動遮断。`VDK Only` / `VDK + NSK` / `Monitor 0ms` をワンクリック切替でき、フレンドと同期コードで設定を揃えることも可能です。
 - **FACEIT AC 検出＆反映カウントダウン + 音声／Windows 通知**: `faceitservice.exe` の測定波（UDP 27015）を自動検知し、反映目安（約10分）と `SYNC: READY` 通知を表示します。
-- **フルスクリーン HD レーダー ＆ 北東アジア海底ケーブル表示**: `Route Trace` と `Live FACEIT` を切替可能。日本・韓国・中国・台湾・モンゴル〜ウラジオストクの主要10ケーブル（`RJCN` / `HSCS` / `RJK` / `KJCN` / `APG` 等）の個別表示、`Focus Asia`、昼夜ライン、配信者向け **`🔒 Privacy`** モードを搭載。
+- **フルスクリーン HD レーダー ＆ 主要24本の海底・陸上光ケーブル表示**: `Route Trace` と `Live FACEIT` を切替可能。日本・韓国・中国・台湾・SEA・モンゴル・ロシア〜欧州を結ぶ主要24ケーブル（`RJCN` / `HSCS` / `RJK` / `KJCN` / `SJC2` / `ASE` / `ADC` / `TEA` / `TTK Eurasia` 等）の3グループ個別表示、15カ所の CLS、`Focus Asia`、昼夜ライン、配信者向け **`🔒 Privacy`** モードを搭載。
 - **15パケット CQS ストレステスト（`Bench`）＆ `Share Card PNG`（`Card`）**: VVO / NSK の CQS スコア（S〜D）を計測し、X / Discord 共有用の `800×420` カード画像を1クリック生成。
 - **充実の回線診断 ＆ 日本ISPサポート**: `Network Doctor`（IPv6・Wi-Fi 検出含む）、`DNS Race`、`MTU 1472`、`Bufferbloat`、`6リージョン比較`、最大5人対応の **パーティPing診断**、主要日本ISP（NURO光 / NTT / auひかり / SoftBank光）向け問い合わせテンプレート、ExitLag ハバロフスク経路リマインダーを搭載。
 - **配信者・上級者向け機能**: 4種のUIテーマ、`Mini-HUD`、`Ctrl+K` コマンドパレット、透明 **OBS オーバーレイ (`/obs`)**、オプションのグローバルホットキー（デフォルトOFF）。
