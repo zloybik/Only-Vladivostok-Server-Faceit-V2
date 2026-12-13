@@ -114,7 +114,7 @@ PATHFINDER operates **purely at the Windows network layer (WFP / WinDivert)** �
   - Does **NOT** ask for, read, or access your FACEIT account, browser cookies, JWT tokens, Discord tokens, or Steam credentials.
   - Does **NOT** capture screenshots, monitor your screen, or access your microphone, webcam, or personal files.
   - Does **NOT** send analytics, telemetry, crash dumps, or personal data to any developer server (100% local on `127.0.0.1:9090`).
-  - Does **NOT** run hidden background services, crypto miners, or persistent daemons after you close it.
+  - Does **NOT** run hidden background services or persistent daemons after you close it.
   - Does **NOT** enable Windows autostart behind your back (autostart is OFF by default and only toggled manually by you).
   - Does **NOT** modify your Windows `hosts` file, system DNS settings, system proxy, or permanent Windows Firewall rules.
   - Does **NOT** lag browsers, Discord, OBS, YouTube, or other apps (`unmatched_action: "bypass"` -> `0 ms`).
@@ -209,7 +209,7 @@ PATHFINDER は **ExitLag・GearUP・Wireshark・Windows ファイアウォール
   - FACEIT アカウント・ブラウザ Cookie・JWT トークン・Discord トークン・Steam 認証情報の入力や取得は**一切行いません**。
   - 画面の監視・スクリーンショット取得・マイク／カメラ・個人ファイルへのアクセスは**一切行いません**。
   - 開発者サーバーへのテレメトリ送信・クラッシュログ送信・個人情報収集は**一切行いません**（`127.0.0.1:9090` 上で100%ローカル動作）。
-  - 終了後に裏で動き続ける隠しサービス・マイニング・常駐プロセスは**一切残しません**。
+  - 終了後に裏で動き続ける隠しサービスや常駐プロセスは**一切残しません**。
   - ユーザーに無断で Windows スタートアップへ登録することは**一切ありません**（自動起動はデフォルト OFF、手動切替のみ）。
   - Windows の `hosts` ファイル・DNS 設定・プロキシ設定・ファイアウォール設定を恒久的に書き換えることは**一切ありません**。
   - ブラウザ・Discord・OBS・YouTube など無関係なアプリには**一切遅延をかけません**（常に `0ms` バイパス）。
