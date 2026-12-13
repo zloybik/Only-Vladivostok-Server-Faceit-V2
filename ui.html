@@ -1265,7 +1265,9 @@
       position: absolute;
       top: 48px;
       right: 14px;
-      width: 280px;
+      width: 315px;
+      max-height: 410px;
+      overflow-y: auto;
       background: rgba(13, 15, 22, 0.96);
       border: 1px solid #2e3446;
       border-radius: 7px;
@@ -1275,6 +1277,16 @@
       font-family: monospace;
       font-size: 10.5px;
       color: #e5e7eb;
+    }
+    .cable-group-hdr {
+      font-size: 9px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: #94a3b8;
+      margin: 7px 0 3px;
+      padding-top: 4px;
+      border-top: 1px solid #1e2433;
     }
     .cables-popover.open { display: block; }
     .cable-opt {
@@ -3075,8 +3087,10 @@
     window._watermarkTag = localStorage.getItem("pf_watermark") || "";
 
     const SUBSEA_CABLES = [
+      // --- Japan, Korea & Far East ---
       {
         id: "rjcn",
+        group: "Japan, Korea & Far East",
         name: "RJCN (Naoetsu-Nakhodka | 900km)",
         kind: "subsea",
         info: "Russia-Japan Cable Network | Owners: Rostelecom, KDDI | Length: ~900 km | RFS: 2008 | Typical RTT: 16-26ms",
@@ -3084,6 +3098,7 @@
       },
       {
         id: "hscs",
+        group: "Japan, Korea & Far East",
         name: "HSCS (Sapporo-Vladivostok)",
         kind: "subsea",
         info: "Hokkaido-Sakhalin Cable System | Owners: NTT, TTK | Length: ~570 km | RFS: 2008 | Typical RTT: 14-22ms",
@@ -3091,6 +3106,7 @@
       },
       {
         id: "rjk",
+        group: "Japan, Korea & Far East",
         name: "RJK (Busan-Vladivostok)",
         kind: "subsea",
         info: "Russia-Japan-Korea Cable | Owners: Rostelecom, KT, KDDI | Length: ~1,700 km | Direct Korea-Far East path (~24-35ms)",
@@ -3098,27 +3114,56 @@
       },
       {
         id: "kjcn",
+        group: "Japan, Korea & Far East",
         name: "KJCN (Busan-Fukuoka)",
         kind: "subsea",
         info: "Korea-Japan Cable Network | Owners: KT, NTT, SoftBank | Length: ~500 km | Ultra-low latency KR-JP link (~8-14ms)",
         coords: [[129.07, 35.18], [129.7, 34.4], [130.4, 33.59]]
       },
       {
+        id: "c2c",
+        group: "Japan, Korea & Far East",
+        name: "C2C North (Chikura-Busan-Shanghai)",
+        kind: "subsea",
+        info: "City-to-City North Ring | Owners: Telstra, KDDI, KT, Singtel | RFS: 2002 | Major JP-KR-CN subsea ring",
+        coords: [[139.95, 34.97], [135.2, 33.6], [129.07, 35.18], [125.4, 33.4], [121.47, 31.23]]
+      },
+      {
+        id: "fnal",
+        group: "Japan, Korea & Far East",
+        name: "FNAL / RNAL (Ibaraki-Busan-Taipei)",
+        kind: "subsea",
+        info: "FLAG North Asia Loop | Owners: GCX, Reach | RFS: 2001 | High-speed JP-KR-TW subsea loop (~26-38ms)",
+        coords: [[140.75, 36.80], [134.8, 34.2], [129.07, 35.18], [125.5, 29.8], [121.56, 25.03]]
+      },
+      {
+        id: "ncp",
+        group: "Japan, Korea & Far East",
+        name: "NCP (Shanghai-Busan-Maruyama)",
+        kind: "subsea",
+        info: "New Cross Pacific | Owners: China Telecom, KT, SoftBank, Microsoft | Length: 13,618 km | RFS: 2018",
+        coords: [[121.70, 31.55], [126.2, 33.9], [129.07, 35.18], [135.6, 33.8], [139.98, 35.03]]
+      },
+      {
+        id: "tpe",
+        group: "Japan, Korea & Far East",
+        name: "TPE (Qingdao-Geoje-Maruyama-Taipei)",
+        kind: "subsea",
+        info: "Trans-Pacific Express | Owners: China Telecom, Chunghwa, KT, NTT, Verizon | Length: 17,000 km | RFS: 2008",
+        coords: [[120.38, 36.07], [124.5, 35.4], [128.62, 34.88], [134.8, 33.9], [139.98, 35.03]]
+      },
+      // --- China, Taiwan, HK & Singapore ---
+      {
         id: "eac",
+        group: "China, Taiwan & SEA",
         name: "EAC / APCN-2 (Shanghai-Busan-Tokyo)",
         kind: "subsea",
         info: "East Asia Crossing / APCN-2 | Major subsea ring linking Shanghai, Busan & Tokyo (~28-45ms)",
         coords: [[121.47, 31.23], [126.0, 33.2], [129.07, 35.18], [133.5, 33.2], [139.65, 35.68]]
       },
       {
-        id: "cnru",
-        name: "CN-RU Fiber (Beijing-Harbin-VVO)",
-        kind: "land",
-        info: "China-Russia Cross-Border Fiber (Suifenhe / Harbin) | Owners: China Telecom, China Unicom, Rostelecom",
-        coords: [[116.41, 39.90], [123.43, 41.80], [126.53, 45.80], [131.16, 44.39], [131.89, 43.12]]
-      },
-      {
         id: "apg",
+        group: "China, Taiwan & SEA",
         name: "APG / TSE-1 (Taipei-Okinawa-Tokyo)",
         kind: "subsea",
         info: "Asia Pacific Gateway | Owners: Chunghwa, NTT, KT, China Mobile | Taipei -> Okinawa -> Tokyo (~35-48ms)",
@@ -3126,13 +3171,72 @@
       },
       {
         id: "twsh",
+        group: "China, Taiwan & SEA",
         name: "Taiwan Strait (Taipei-Shanghai)",
         kind: "subsea",
         info: "TSE-1 / Strait Express | Direct Taiwan-Mainland subsea corridor (~18-28ms)",
         coords: [[121.56, 25.03], [122.4, 28.2], [121.47, 31.23]]
       },
       {
+        id: "sjc",
+        group: "China, Taiwan & SEA",
+        name: "SJC (Chikura-Hong Kong-Singapore)",
+        kind: "subsea",
+        info: "South-East Asia Japan Cable | Owners: KDDI, Google, Singtel, China Mobile | Length: 8,900 km | RFS: 2013 | JP-SG ~68-78ms",
+        coords: [[139.95, 34.97], [131.5, 27.5], [121.5, 22.0], [114.17, 22.32], [111.5, 13.5], [107.0, 6.2], [103.82, 1.35]]
+      },
+      {
+        id: "sjc2",
+        group: "China, Taiwan & SEA",
+        name: "SJC2 (Chikura-Busan-Taipei-HK-SG)",
+        kind: "subsea",
+        info: "South-East Asia Japan 2 | Owners: KDDI, Meta, SK Broadband, Singtel, Chunghwa | 10,500 km | RFS: 2024 | 144 Tbps",
+        coords: [[139.95, 34.97], [134.0, 33.4], [129.07, 35.18], [124.2, 29.0], [121.56, 25.03], [114.17, 22.32], [109.5, 11.8], [103.82, 1.35]]
+      },
+      {
+        id: "ase",
+        group: "China, Taiwan & SEA",
+        name: "ASE (Tokyo-HK-Singapore | Lowest RTT)",
+        kind: "subsea",
+        info: "Asia Submarine-cable Express | Owners: NTT, TM, PLDT, StarHub | 7,800 km | RFS: 2012 | Fastest JP-SG corridor (~66-74ms)",
+        coords: [[139.65, 35.68], [132.5, 28.8], [123.5, 22.8], [114.17, 22.32], [112.0, 12.0], [106.8, 5.2], [103.82, 1.35]]
+      },
+      {
+        id: "adc",
+        group: "China, Taiwan & SEA",
+        name: "ADC (Maruyama-HK-Singapore | 140Tbps)",
+        kind: "subsea",
+        info: "Asia Direct Cable | Owners: SoftBank, China Telecom, Singtel, NT | 9,400 km | RFS: 2024 | Ultra-high capacity trunk",
+        coords: [[139.98, 35.03], [130.8, 26.2], [119.5, 21.8], [114.17, 22.32], [110.2, 14.2], [106.2, 6.8], [103.82, 1.35]]
+      },
+      {
+        id: "jup",
+        group: "China, Taiwan & SEA",
+        name: "JUPITER (Maruyama-Shima-Philippines)",
+        kind: "subsea",
+        info: "JUPITER Subsea System | Owners: Amazon, Meta, NTT, PCCW, PLDT, SoftBank | 14,557 km | RFS: 2020",
+        coords: [[139.98, 35.03], [136.83, 34.33], [131.0, 26.5], [126.2, 19.5], [122.95, 14.11]]
+      },
+      {
+        id: "jga_n",
+        group: "China, Taiwan & SEA",
+        name: "JGA-North (Minamiboso-Guam)",
+        kind: "subsea",
+        info: "Japan-Guam-Australia North | Owners: AARNet, Google, RTI | Length: 2,700 km | RFS: 2020 | Pacific-Oceania hub link",
+        coords: [[139.95, 34.97], [141.8, 28.5], [143.4, 21.0], [144.79, 13.44]]
+      },
+      // --- Russia, Mongolia & Trans-Eurasian ---
+      {
+        id: "cnru",
+        group: "Russia & Trans-Eurasian",
+        name: "CN-RU Fiber (Beijing-Harbin-VVO)",
+        kind: "land",
+        info: "China-Russia Cross-Border Fiber (Suifenhe / Harbin) | Owners: China Telecom, China Unicom, Rostelecom",
+        coords: [[116.41, 39.90], [123.43, 41.80], [126.53, 45.80], [131.16, 44.39], [131.89, 43.12]]
+      },
+      {
         id: "mnvvo",
+        group: "Russia & Trans-Eurasian",
         name: "Trans-Mongolian (Ulaanbaatar-VVO)",
         kind: "land",
         info: "Trans-Mongolian Terrestrial Fiber | Ulaanbaatar -> Irkutsk -> Trans-Siberian -> Vladivostok (~55-75ms)",
@@ -3140,10 +3244,43 @@
       },
       {
         id: "mncn",
+        group: "Russia & Trans-Eurasian",
         name: "Mongolia-China (Ulaanbaatar-Beijing)",
         kind: "land",
         info: "Mongolia-China Cross-Border Fiber | Ulaanbaatar -> Erenhot -> Beijing (~25-40ms)",
         coords: [[106.91, 47.92], [111.98, 43.65], [116.41, 39.90]]
+      },
+      {
+        id: "tea",
+        group: "Russia & Trans-Eurasian",
+        name: "TEA (Moscow-Novosibirsk-Khabarovsk-VVO)",
+        kind: "land",
+        info: "Transit Europe-Asia | Owner: Rostelecom | ~11,000 km | Primary Russian Trans-Siberian fiber trunk (MSK-VVO ~115-135ms)",
+        coords: [[37.62, 55.76], [49.12, 55.79], [60.60, 56.84], [82.93, 55.04], [104.30, 52.29], [127.54, 50.28], [135.08, 48.48], [131.89, 43.12]]
+      },
+      {
+        id: "ttk_eu",
+        group: "Russia & Trans-Eurasian",
+        name: "TTK Eurasia (Stockholm-Moscow-NSK-VVO)",
+        kind: "land",
+        info: "TransTeleCom Eurasian Highway | Owner: TTK | Follows Trans-Siberian Railway (~9,500 km) | Major EU-Far East transit",
+        coords: [[18.07, 59.33], [24.94, 60.17], [30.33, 59.93], [37.62, 55.76], [60.60, 56.84], [82.93, 55.04], [113.50, 52.03], [135.08, 48.48], [131.89, 43.12]]
+      },
+      {
+        id: "dream",
+        group: "Russia & Trans-Eurasian",
+        name: "DREAM (Frankfurt-Almaty-Beijing)",
+        kind: "land",
+        info: "Diverse Route for European and Asian Markets | Owners: MegaFon, Kazakhtelecom, China Telecom | 8,700 km",
+        coords: [[8.68, 50.11], [21.01, 52.23], [37.62, 55.76], [51.16, 51.17], [76.89, 43.24], [87.62, 43.82], [116.41, 39.90]]
+      },
+      {
+        id: "sakhalin",
+        group: "Russia & Trans-Eurasian",
+        name: "Far East FOCL (Sakhalin-Kamchatka-Magadan)",
+        kind: "subsea",
+        info: "Far East Submarine FOCL | Owner: Rostelecom | 2,000+ km | RFS: 2016 | Sea of Okhotsk backbone linking Sakhalin, Magadan & Kamchatka",
+        coords: [[142.73, 46.96], [143.1, 53.6], [150.81, 59.56], [155.0, 55.8], [158.65, 53.02]]
       }
     ];
 
@@ -3151,11 +3288,18 @@
       { name: "Nakhodka CLS", lon: 132.89, lat: 42.82 },
       { name: "Naoetsu CLS", lon: 138.24, lat: 37.18 },
       { name: "Ishikari CLS", lon: 141.32, lat: 43.24 },
+      { name: "Chikura/Maruyama CLS", lon: 139.96, lat: 35.00 },
+      { name: "Shima CLS", lon: 136.83, lat: 34.33 },
       { name: "Busan CLS", lon: 129.07, lat: 35.18 },
       { name: "Fukuoka CLS", lon: 130.40, lat: 33.59 },
       { name: "Okinawa CLS", lon: 127.68, lat: 26.21 },
       { name: "Taipei CLS", lon: 121.56, lat: 25.03 },
-      { name: "Shanghai CLS", lon: 121.47, lat: 31.23 }
+      { name: "Shanghai CLS", lon: 121.47, lat: 31.23 },
+      { name: "Qingdao CLS", lon: 120.38, lat: 36.07 },
+      { name: "Hong Kong CLS", lon: 114.17, lat: 22.32 },
+      { name: "Singapore CLS", lon: 103.82, lat: 1.35 },
+      { name: "Yuzhno-Sakhalinsk CLS", lon: 142.73, lat: 46.96 },
+      { name: "Guam CLS", lon: 144.79, lat: 13.44 }
     ];
 
     window._showDayNight = false;
@@ -3254,19 +3398,26 @@
     function renderCablesPopover() {
       const pop = document.getElementById("cablesPopover");
       if (!pop) return;
+      let lastGroup = "";
+      const rows = SUBSEA_CABLES.map(c => {
+        const on = window._enabledCables[c.id] !== false;
+        const dot = c.kind === "land" ? "#a78bfa" : "#22d3ee";
+        let hdr = "";
+        if (c.group && c.group !== lastGroup) {
+          lastGroup = c.group;
+          hdr = `<div class="cable-group-hdr">${c.group}</div>`;
+        }
+        return hdr + `<label class="cable-opt"><input type="checkbox" ${on ? "checked" : ""} onchange="toggleSingleCable('${c.id}', this.checked)" /><span style="color:${dot};">●</span><span style="flex:1;">${c.name}</span><button type="button" class="mini-btn" style="padding:0 4px;" onclick="event.preventDefault(); showCableInfo('${c.id}')">i</button></label>`;
+      }).join("");
       pop.innerHTML =
         `<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; border-bottom:1px solid #242836; padding-bottom:5px;">` +
-        `<b style="color:#67e8f9;">Northeast Asia Cables</b>` +
+        `<b style="color:#67e8f9;">Fiber Cables (${SUBSEA_CABLES.length})</b>` +
         `<div style="display:flex; gap:4px;">` +
         `<button type="button" class="mini-btn" onclick="setAllCables(true)">All ON</button>` +
         `<button type="button" class="mini-btn" onclick="setAllCables(false)">All OFF</button>` +
         `<button type="button" class="mini-btn" onclick="toggleCablesPopover(false)">×</button>` +
         `</div></div>` +
-        SUBSEA_CABLES.map(c => {
-          const on = window._enabledCables[c.id] !== false;
-          const dot = c.kind === "land" ? "#a78bfa" : "#22d3ee";
-          return `<label class="cable-opt"><input type="checkbox" ${on ? "checked" : ""} onchange="toggleSingleCable('${c.id}', this.checked)" /><span style="color:${dot};">●</span><span style="flex:1;">${c.name}</span><button type="button" class="mini-btn" style="padding:0 4px;" onclick="event.preventDefault(); showCableInfo('${c.id}')">i</button></label>`;
-        }).join("") +
+        rows +
         (window._selectedCableInfo
           ? `<div style="margin-top:6px; padding:5px 7px; background:#141824; border-left:2px solid #22d3ee; color:#bae6fd; font-size:9.5px; line-height:1.4;">${window._selectedCableInfo}</div>`
           : "");
