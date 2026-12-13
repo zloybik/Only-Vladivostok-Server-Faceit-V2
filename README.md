@@ -96,6 +96,11 @@ PATHFINDER operates **purely at the Windows network layer (WFP / WinDivert)** �
 | **DirectX / Vulkan / Screen Reading** | **None.** Never hooks DX11/DX12/Vulkan or captures game frames/screenshots. |
 | **In-Game Match Traffic** | **Zero interference.** Match gameplay packets from `cs2.exe` pass natively at `0 ms` with zero modification. |
 | **During Live Matches** | **Optional to close.** Because `cs2.exe` is already bypassed at `0 ms`, closing is not strictly required — though you can still press `Ctrl+C` or enable **Auto-Safe** if you prefer zero background tools in-match. |
+| **Secure Boot / HVCI / Test Signing** | **100% compatible.** Does **NOT** ask you to disable Secure Boot, Memory Integrity (HVCI), TPM 2.0, or enable Test Signing Mode — all FACEIT AC security requirements stay fully enabled. |
+| **HWID / MAC / Windows Registry** | **Never touched.** Zero spoofing or modification of hardware IDs, MAC addresses, disk serials, or system registry keys. |
+| **Standard Windows WFP Architecture** | Uses the exact same **Windows Filtering Platform (WFP)** networking API as Windows Firewall, ExitLag, GearUP, and NetLimiter. |
+| **No Competitive / In-Game Advantage** | Only influences **which official FACEIT region** you connect to (just like router geo-filtering or VPN routing) — zero effect on aim, visuals, movement, or match gameplay. |
+| **No Remote Code / Hidden Payloads** | Never downloads or executes remote DLLs or hidden binaries; every rule runs locally in plain Python. |
 | **Code Transparency** | **100% Open Source (`--noupx`).** No obfuscation or encrypted blobs — audit every line in `relay_server.py` or run directly from Python source (`start.bat`). |
 
 > [!NOTE]
@@ -189,6 +194,11 @@ PATHFINDER は **ExitLag・GearUP・Wireshark・Windows ファイアウォール
 | **DirectX / Vulkan / 画面読み取り** | **一切なし。** 描画フックやゲーム画面のキャプチャを行いません。 |
 | **試合中のゲーム通信** | **一切無干渉。** `cs2.exe` の試合パケットは一切変更されず `0ms` のまま通過します。 |
 | **試合中の終了について** | **終了は任意（必須ではありません）。** `cs2.exe` は自動で `0ms` バイパスされるため起動したままでも問題ありませんが、気になる場合は `Ctrl+C` や **Auto-Safe** で一時停止できます。 |
+| **Secure Boot / HVCI / テスト署名** | **完全対応。** Secure Boot・コア分離（HVCI）・TPM 2.0 の無効化やテスト署名モードは**一切不要**。FACEIT AC のセキュリティ要件をすべて有効なまま動作します。 |
+| **HWID / MAC / レジストリ** | **一切無変更。** ハードウェアID・MACアドレス・ディスクシリアル・レジストリの偽装や変更は一切行いません。 |
+| **Windows 標準 WFP 方式** | Windows ファイアウォール・ExitLag・GearUP・NetLimiter と同じ **Windows Filtering Platform (WFP)** を使用しており、FACEIT AC ドライバーと競合しません。 |
+| **試合の公平性への影響** | ルーターの地域フィルターや VPN 経路選択と同様、**公式 FACEIT サーバーの接続地域選定のみ**に作用し、エイム・視界・挙動などのゲームプレイには一切影響しません。 |
+| **外部コード実行なし** | リモートからの DLL 取得や隠しバイナリ実行は一切なく、すべての処理がローカルの Python コード内で完結します。 |
 | **コードの透明性** | **100% オープンソース（`--noupx`）。** 難読化・暗号化なし。`relay_server.py` の全行を確認でき、ソース版（`start.bat`）からの直接実行も可能です。 |
 
 > [!NOTE]
