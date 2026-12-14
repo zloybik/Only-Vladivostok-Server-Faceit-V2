@@ -107,7 +107,7 @@ PATHFINDER operates **purely at the Windows network layer (WFP / WinDivert)** �
 > *As with any third-party network utility, no developer can give a 100% official guarantee on FACEIT's behalf. PATHFINDER is 100% open-source so you can audit every line of `relay_server.py` yourself.*
 
 <details>
-<summary><strong>🔍 Click to expand: 105 Technical Reasons Why PATHFINDER Does Not Trigger FACEIT AC / VAC</strong></summary>
+<summary><strong>🔍 Click to expand: 210 Technical Reasons Why PATHFINDER Does Not Trigger FACEIT AC / VAC</strong></summary>
 
 #### A. Process & Memory Isolation (1–15)
 1. Never calls `OpenProcess` on `cs2.exe`.
@@ -232,6 +232,125 @@ PATHFINDER operates **purely at the Windows network layer (WFP / WinDivert)** �
 104. Clean uninstall: just delete the folder — zero leftover files in `System32` or Windows registry.
 105. Built openly for the JP / Far East CS2 community with public Git commit history and verifiable releases.
 
+#### J. `faceit.sys` Kernel Driver & Callback Integrity (106–120)
+106. Never strips, unhooks, or disables `faceit.sys` `ObRegisterCallbacks` handle-protection callbacks.
+107. Never tampers with `PsSetCreateProcessNotifyRoutine` / `PsSetCreateThreadNotifyRoutine` callbacks registered by FACEIT AC.
+108. Never tampers with `PsSetLoadImageNotifyRoutine` image-load callbacks used by `faceit.sys`.
+109. Never unloads, detaches, or blinds FACEIT AC filesystem minifilter callbacks.
+110. Never modifies the Windows SSDT (System Service Descriptor Table) or Shadow SSDT.
+111. Never modifies CPU IDT (Interrupt Descriptor Table), GDT, or LSTAR/SYSENTER MSRs.
+112. Never clears or falsifies `PiDDBCacheTable` or `MmUnloadedDrivers` kernel structures.
+113. Never hides allocations inside kernel `BigPool` or unlinked `PsLoadedModuleList` entries.
+114. Never hooks `NtQuerySystemInformation` to hide drivers or processes from `faceit.sys`.
+115. Never injects kernel DPCs, APCs, or system threads into kernel address space.
+116. Never disables or patches ETW (Event Tracing for Windows) / ETW-TI (Threat Intelligence) kernel providers.
+117. Never interferes with NMI (Non-Maskable Interrupt) stack-walking checks performed by FACEIT AC.
+118. Never maps physical memory (`\Device\PhysicalMemory`) or arbitrary kernel pages (`MmMapIoSpace`).
+119. Never alters `EPROCESS` protection flags (`PsProtectedSigner*` / PPL) on any process.
+120. Coexists cleanly with `faceit.sys` because `WinDivert64.sys` is a standard Microsoft-signed WFP callout driver.
+
+#### K. `FACEITService` & `faceitclient.exe` Binary/IPC Integrity (121–135)
+121. Never alters the SHA-256 hash or Authenticode signature of `faceitservice.exe` or `faceitclient.exe`.
+122. Never intercepts, hijacks, or spoofs FACEIT AC named pipes (`\\.\pipe\*`).
+123. Never intercepts or tampers with FACEIT AC LPC/ALPC or local RPC/COM endpoints.
+124. Never modifies `FACEITService` entries in Windows Service Control Manager (SCM).
+125. Never changes `FACEITService` start type, recovery actions, or service ACLs.
+126. Never blocks or corrupts FACEIT AC's auto-updater or binary verification directory.
+127. Never deletes, locks, or edits FACEIT AC log files or crash dumps.
+128. Never alters process priority, CPU affinity, or job-object limits of `FACEITService`.
+129. Never strips or modifies security tokens or privileges of `faceitclient.exe`.
+130. Never closes or duplicates FACEIT AC synchronization mutexes or events.
+131. Never modifies the FACEIT Client Electron/Qt frontend files or local cache.
+132. Never injects JavaScript or DevTools scripts into `faceitclient.exe`.
+133. Never terminates or restarts `faceitclient.exe` behind your back.
+134. Never blocks `FACEITService` from enumerating running processes or loaded modules.
+135. Leaves `FACEITService` health, status, and AC badge ("Anti-Cheat Running") 100% green and intact.
+
+#### L. FACEIT AC Boot, Firmware & Platform Attestation (136–150)
+136. Never modifies UEFI NVRAM variables or firmware boot entries.
+137. Never modifies Secure Boot PK, KEK, `db`, or `dbx` certificate databases.
+138. Never interferes with TPM 2.0 attestation, endorsement keys, or PCR measurements.
+139. Never disables or bypasses IOMMU (`VT-d` / `AMD-Vi`) or Kernel DMA Protection.
+140. Never modifies PCIe configuration space or device BAR mappings.
+141. Never patches ACPI / DSDT / SSDT firmware tables.
+142. Never edits SMBIOS / DMI BIOS strings or motherboard serials.
+143. Never modifies `bootmgr`, `winload.efi`, or EFI System Partition files.
+144. Never modifies Windows BCD (`bcdedit`) boot flags (no `/debug on`, no `/nointegritychecks`).
+145. Never tampers with ELAM (Early Launch Anti-Malware) boot drivers.
+146. Never weakens Windows Code Integrity (CI) or WDAC kernel policies.
+147. Never spoofs CPUID hypervisor bits or nests a stealth hypervisor under Windows.
+148. Never interferes with Windows Kernel Patch Protection (PatchGuard / KPP).
+149. Never alters SLAT / EPT memory page tables to hide executable code from AC scans.
+150. Preserves 100% of FACEIT AC's strict Windows 10/11 security prerequisites out of the box.
+
+#### M. FACEIT AC Network, Auth & Telemetry Compliance (151–165)
+151. Never intercepts or decrypts TLS 1.3 handshakes between FACEIT AC and FACEIT servers.
+152. Never breaks FACEIT AC SSL/TLS certificate pinning.
+153. Never blocks OCSP / CRL certificate revocation checks used by FACEIT AC.
+154. Never delays, drops, or modifies FACEIT AC TCP challenge-response streams.
+155. Never blocks FACEIT AC CDN downloads for AC updates or signature lists.
+156. Never disrupts FACEIT AC periodic heartbeat packets over TCP/HTTPS.
+157. Never touches FACEIT WebSocket / HTTPS lobby or match-room API traffic.
+158. Never blocks standard DNS (`UDP 53`) or DNS-over-HTTPS (`TCP 443`).
+159. Never disrupts Windows NTP time synchronization (which AC checks for valid tokens).
+160. Never installs a rogue root CA certificate into Windows Trusted Root Certification Authorities.
+161. Never modifies FACEIT AC client version headers or user-agent strings.
+162. Never forges, replays, or drops FACEIT AC cryptographic attestation packets.
+163. Never hijacks Windows system WinHTTP / WinINet proxy settings.
+164. Never blocks FACEIT AC telemetry or diagnostic endpoints.
+165. Uses clean, standard WFP packet inspection that never breaks TCP state machines.
+
+#### N. FACEIT AC Process, Handle & Syscall Heuristics (166–180)
+166. Never uses direct raw syscalls (`syscall` / `int 2e` stubs) to evade user-mode monitoring.
+167. Never uses Heaven's Gate (`Wow64` 32-to-64-bit) transitions.
+168. Never performs Process Hollowing (`NtUnmapViewOfSection` + `ResumeThread`).
+169. Never performs Process Doppelgänging, Herpaderping, or Ghosting.
+170. Never performs thread-pool, fiber, or ROP-chain execution hijacking.
+171. Never steals or duplicates handles (`DuplicateHandle`) from `csrss.exe`, `lsass.exe`, or `svchost.exe`.
+172. Never maps shared sections (`NtMapViewOfSection`) into `cs2.exe` or `faceitclient.exe`.
+173. Never allocates suspicious `PAGE_EXECUTE_READWRITE` (RWX) memory pages in CS2.
+174. Never executes unbacked shellcode outside legitimate signed/Python modules.
+175. Never erases PE headers in memory to evade FACEIT AC module scans.
+176. Never performs DLL stomping or legitimate-module hollowing.
+177. Never uses COM hijacking (`HKCU\Software\Classes\CLSID`) for stealth execution.
+178. Never installs WMI event consumers or hidden Task Scheduler triggers.
+179. Never spoofs its Parent PID (`PROC_THREAD_ATTRIBUTE_PARENT_PROCESS`).
+180. Runs openly as a normal, visible `python.exe` / `PathfinderRelay.exe` user process.
+
+#### O. FACEIT AC Hardware, Peripheral & Input Checks (181–195)
+181. Never uses PCIe FPGA / DMA memory-reading boards.
+182. Never uses Thunderbolt / external DMA hardware bridges.
+183. Never spoofs USB HID vendor/product IDs (VID/PID) or descriptors.
+184. Never intercepts Windows Raw Input (`WM_INPUT` / `GetRawInputData`) streams.
+185. Never installs or hooks `mouclass.sys` or `kbdclass.sys` class filter drivers.
+186. Never installs or relies on the flagged `Interception` driver (`keyboard.sys` / `mouse.sys`).
+187. Never injects macros via Logitech G-Hub, Razer Synapse, or SteelSeries driver exploits.
+188. Never loads virtual controller/HID drivers (`ViGEmBus`, `vJoy`, `HIDHide`).
+189. Never communicates with external Arduino / Raspberry Pi / KMBox aim controllers over COM/serial.
+190. Never streams CS2 player coordinates to a second PC or web radar.
+191. Never uses hardware capture cards or HDMI fusers for external overlays.
+192. Never spoofs monitor EDID or GPU PCI device identifiers.
+193. Never replaces or patches NVIDIA / AMD / Intel GPU shader DLLs.
+194. Never hooks Windows WASAPI / audio buffers to build sound-ESP overlays.
+195. Never creates shared-memory IPC channels (`CreateFileMapping`) for external cheat clients.
+
+#### P. FACEIT AC Anti-Tamper, Forensics & Transparency (196–210)
+196. Never uses anti-VM, anti-sandbox, or anti-debug tricks to hide behavior from AC scans.
+197. Never uses polymorphic, metamorphic, or self-modifying binary code.
+198. Never wraps binaries in VMProtect, Themida, Enigma, or custom virtualization packers.
+199. Never uses encrypted or high-entropy hidden PE sections.
+200. Never timestomps file creation/modification timestamps to fake age.
+201. Never uses leaked, revoked, or stolen code-signing certificates.
+202. Never hides payloads inside NTFS Alternate Data Streams (ADS).
+203. Never uses rootkit techniques to hide files, folders, or registry keys.
+204. Never clears or tampers with Windows Event Logs, Prefetch, USN Journal, ShimCache, Amcache, or BAM traces.
+205. Never kills or stalls FACEIT AC watchdog threads.
+206. Never adds firewall rules to silence FACEIT AC reporting.
+207. Never spoofs Windows OS version or build number to bypass FACEIT AC checks.
+208. Never includes HWID-ban evasion or multi-account spoofing features.
+209. Keeps a visible console window and clean local browser UI with zero stealth behavior.
+210. 100% reproducible from plain public Python source — anyone (including FACEIT engineers) can inspect every line on GitHub.
+
 </details>
 
 ### What It Does (and Does NOT Do)
@@ -333,7 +452,7 @@ PATHFINDER は **ExitLag・GearUP・Wireshark・Windows ファイアウォール
 > *すべてのサードパーティ製ネットワークツールと同様、FACEIT 公式による 100% の保証はありませんが、本ツールは完全オープンソースのため `relay_server.py` の全コードを誰でも確認できます。*
 
 <details>
-<summary><strong>🔍 クリックして展開: FACEIT AC / VAC に引っかからない 105 の技術的理由</strong></summary>
+<summary><strong>🔍 クリックして展開: FACEIT AC / VAC に引っかからない 210 の技術的理由</strong></summary>
 
 #### A. プロセス・メモリの完全分離 (1–15)
 1. `cs2.exe` に対して `OpenProcess` を一切呼び出しません。
@@ -457,6 +576,125 @@ PATHFINDER は **ExitLag・GearUP・Wireshark・Windows ファイアウォール
 103. 全設定は平文で読める `config.json` に保存されます。
 104. アンインストールはフォルダを消すだけ — `System32` やレジストリにゴミを残しません。
 105. 日本・極東の CS2 コミュニティ向けに公開 Git 履歴と検証可能なリリースで開発されています。
+
+#### J. `faceit.sys` カーネルドライバー・コールバック整合性 (106–120)
+106. `faceit.sys` が登録する `ObRegisterCallbacks`（ハンドル保護）を一切解除・改ざんしません。
+107. FACEIT AC の `PsSetCreateProcessNotifyRoutine` / `PsSetCreateThreadNotifyRoutine` に一切干渉しません。
+108. `faceit.sys` の `PsSetLoadImageNotifyRoutine`（イメージロード監視）を一切改ざんしません。
+109. FACEIT AC のファイルシステム・ミニフィルタを解除・無効化しません。
+110. Windows の SSDT / Shadow SSDT を一切書き換えません。
+111. CPU の IDT / GDT / LSTAR・SYSENTER MSR を一切変更しません。
+112. `PiDDBCacheTable` や `MmUnloadedDrivers` のカーネル履歴を消去・改ざんしません。
+113. `BigPool` や `PsLoadedModuleList` からモジュールを隠蔽しません。
+114. `NtQuerySystemInformation` をフックしてドライバーやプロセスを隠しません。
+115. カーネル空間へ DPC・APC・システムスレッドを注入しません。
+116. ETW / ETW-TI（Threat Intelligence）カーネルプロバイダを無効化・パッチしません。
+117. FACEIT AC の NMI スタックウォーク検査を一切妨害しません。
+118. `\Device\PhysicalMemory` や `MmMapIoSpace` による物理メモリ直接参照を行いません。
+119. 他プロセスの `EPROCESS` 保護フラグ（PPL）を一切改ざんしません。
+120. `WinDivert64.sys` は Microsoft 署名済みの標準 WFP ドライバーのため `faceit.sys` とクリーンに共存します。
+
+#### K. `FACEITService`・`faceitclient.exe` 整合性の維持 (121–135)
+121. `faceitservice.exe` / `faceitclient.exe` の SHA-256 ハッシュや Authenticode 署名を一切変更しません。
+122. FACEIT AC の名前付きパイプ（`\\.\pipe\*`）を横取り・偽装しません。
+123. FACEIT AC の LPC / ALPC / ローカル RPC / COM 通信に一切干渉しません。
+124. Windows サービス管理（SCM）上の `FACEITService` 登録を一切変更しません。
+125. `FACEITService` の起動種類・回復設定・ACL 権限を変更しません。
+126. FACEIT AC の自動アップデートやバイナリ検証フォルダを阻害・破損しません。
+127. FACEIT AC のログファイルやクラッシュダンプを削除・ロック・編集しません。
+128. `FACEITService` のプロセス優先度・CPU アフィニティ・ジョブ制限を変更しません。
+129. `faceitclient.exe` のセキュリティトークンや特権を剥奪・変更しません。
+130. FACEIT AC の同期ミューテックスやイベントハンドルを閉じたり複製したりしません。
+131. FACEIT クライアント（Electron / Qt）のローカルファイルやキャッシュを改ざんしません。
+132. `faceitclient.exe` に JavaScript や DevTools スクリプトを注入しません。
+133. ユーザーの知らないところで `faceitclient.exe` を強制終了・再起動しません。
+134. `FACEITService` による実行中プロセス・ロード済みモジュールの列挙を妨害しません。
+135. FACEIT AC の稼働ステータス（緑バッジ）を常に 100% 正常なまま維持します。
+
+#### L. FACEIT AC ブート・ファームウェア・プラットフォーム証明 (136–150)
+136. UEFI NVRAM 変数やファームウェアのブートエントリを一切変更しません。
+137. Secure Boot の PK / KEK / `db` / `dbx` 証明書データベースを変更しません。
+138. TPM 2.0 証明・エンドースメントキー・PCR 計測に一切干渉しません。
+139. IOMMU（`VT-d` / `AMD-Vi`）やカーネル DMA 保護を無効化・回避しません。
+140. PCIe コンフィギュレーション空間や BAR マッピングを操作しません。
+141. ACPI / DSDT / SSDT ファームウェアテーブルにパッチを当てません。
+142. SMBIOS / DMI の BIOS 文字列やマザーボードシリアルを書き換えません。
+143. `bootmgr` / `winload.efi` / EFI システムパーティションのファイルを変更しません。
+144. Windows BCD（`bcdedit`）のブートフラグ（`/debug on` / `/nointegritychecks` 等）を変更しません。
+145. ELAM（Early Launch Anti-Malware）ブートドライバーに一切干渉しません。
+146. Windows Code Integrity（CI）や WDAC ポリシーを弱体化させません。
+147. CPUID ハイパーバイザービットの偽装やステルスハイパーバイザー導入を行いません。
+148. Windows カーネルパッチ保護（PatchGuard / KPP）に一切干渉しません。
+149. SLAT / EPT ページテーブルを改ざんして実行コードを隠蔽しません。
+150. FACEIT AC が要求する Windows 10/11 セキュリティ要件をすべて有効なまま維持します。
+
+#### M. FACEIT AC ネットワーク・認証・テレメトリ準拠 (151–165)
+151. FACEIT AC と公式サーバー間の TLS 1.3 ハンドシェイクを一切復号・改ざんしません。
+152. FACEIT AC の SSL/TLS 証明書ピンニングを破壊しません。
+153. FACEIT AC の OCSP / CRL 証明書失効チェックをブロックしません。
+154. FACEIT AC の TCP チャレンジレスポンス通信を遅延・破棄・改ざんしません。
+155. FACEIT AC のアップデート CDN やシグネチャ配布通信をブロックしません。
+156. FACEIT AC の定期ハートビート（TCP / HTTPS）を一切遮断しません。
+157. FACEIT の WebSocket / HTTPS ロビー・マッチルーム API に一切触れません。
+158. 標準 DNS（`UDP 53`）や DNS-over-HTTPS（`TCP 443`）をブロックしません。
+159. トークン検証に必要な Windows NTP 時刻同期を妨害しません。
+160. Windows の信頼されたルート証明機関に不正な CA 証明書をインストールしません。
+161. FACEIT AC クライアントのバージョンヘッダや User-Agent を偽装しません。
+162. FACEIT AC の暗号化アテステーションパケットを偽造・リプレイ・破棄しません。
+163. システム全体の WinHTTP / WinINet プロキシ設定を乗っ取りません。
+164. FACEIT AC のテレメトリや診断エンドポイントをブロックしません。
+165. TCP ステートマシンを壊さないクリーンな標準 WFP パケット処理のみを使用します。
+
+#### N. FACEIT AC プロセス・ハンドル・システムコール検査への準拠 (166–180)
+166. ユーザーモード監視を回避する直接システムコール（`syscall` / `int 2e` スタブ）を使いません。
+167. Heaven's Gate（WoW64 32→64bit 遷移）テクニックを使いません。
+168. プロセスホローイング（`NtUnmapViewOfSection` + `ResumeThread`）を行いません。
+169. Process Doppelgänging / Herpaderping / Ghosting を行いません。
+170. スレッドプール・ファイバー・ROP チェーンによる実行乗っ取りを行いません。
+171. `csrss.exe` / `lsass.exe` / `svchost.exe` からのハンドル複製（`DuplicateHandle`）を行いません。
+172. `cs2.exe` や `faceitclient.exe` への共有セクションマッピング（`NtMapViewOfSection`）を行いません。
+173. CS2 内に不審な `PAGE_EXECUTE_READWRITE`（RWX）メモリ領域を確保しません。
+174. 正規モジュール外の未裏付けシェルコードを実行しません。
+175. FACEIT AC のモジュールスキャン回避のためにメモリ上の PE ヘッダを消去しません。
+176. DLL ストンピングや正規モジュールのホローイングを行いません。
+177. ステルス実行のための COM ハイジャック（`HKCU\Software\Classes\CLSID`）を行いません。
+178. WMI イベントコンシューマーや隠しタスクスケジューラを仕込みません。
+179. 親 PID 偽装（`PROC_THREAD_ATTRIBUTE_PARENT_PROCESS`）を行いません。
+180. 通常の可視プロセス（`python.exe` / `PathfinderRelay.exe`）として堂々と動作します。
+
+#### O. FACEIT AC ハードウェア・周辺機器・入力検査への準拠 (181–195)
+181. PCIe FPGA / DMA メモリ読み取りボードを一切使用しません。
+182. Thunderbolt 経由などの外部 DMA ブリッジを一切使用しません。
+183. USB HID デバイスの VID/PID やディスクリプタを偽装しません。
+184. Windows Raw Input（`WM_INPUT` / `GetRawInputData`）を横取りしません。
+185. `mouclass.sys` / `kbdclass.sys` クラスフィルタドライバーを導入・フックしません。
+186. FACEIT AC で警戒される `Interception` ドライバー（`keyboard.sys` / `mouse.sys`）を使用しません。
+187. Logicool / Razer / SteelSeries ドライバー経由のマクロ注入を行いません。
+188. 仮想コントローラー／HID ドライバー（`ViGEmBus` / `vJoy` / `HIDHide`）を使用しません。
+189. Arduino / Raspberry Pi / KMBox 等の外部エイム機器と COM 通信しません。
+190. CS2 のプレイヤー座標を 2 台目 PC や外部 Web レーダーへ送信しません。
+191. キャプチャカードや HDMI フューザーによる外部オーバーレイを行いません。
+192. モニタ EDID や GPU PCI デバイス ID を偽装しません。
+193. NVIDIA / AMD / Intel の GPU シェーダー DLL を差し替え・パッチしません。
+194. WASAPI / 音声バッファをフックしたサウンド ESP を一切含みません。
+195. 外部チートと連携する共有メモリ IPC（`CreateFileMapping`）を作成しません。
+
+#### P. FACEIT AC 改ざん検知・フォレンジック・透明性 (196–210)
+196. AC スキャンから挙動を隠すアンチ VM・アンチサンドボックス・アンチデバッグ処理を含みません。
+197. ポリモーフィック／メタモーフィックな自己書き換えコードを含みません。
+198. VMProtect・Themida・Enigma 等の仮想化プロテクタを一切使用していません。
+199. 暗号化された高エントロピー隠し PE セクションを含みません。
+200. 実行ファイルのタイムスタンプ改ざん（タイムストンピング）を行いません。
+201. 流出・失効・盗用されたコード署名証明書を一切使用しません。
+202. NTFS 代替データストリーム（ADS）にペイロードを隠しません。
+203. ファイル・フォルダ・レジストリを隠蔽するルートキット手法を使いません。
+204. Windows イベントログ・Prefetch・USN ジャーナル・ShimCache・Amcache・BAM の痕跡を消去しません。
+205. FACEIT AC のウォッチドッグスレッドを終了・停止させません。
+206. FACEIT AC の通信を遮断するファイアウォールルールを追加しません。
+207. FACEIT AC のチェック回避のために Windows OS バージョンを偽装しません。
+208. HWID BAN 回避ツールやマルチアカウント偽装機能を一切含みません。
+209. 可視コンソールとローカルブラウザ UI で動作し、ステルス挙動はゼロです。
+210. 公開 Python ソースから誰でも（FACEIT エンジニアを含め）全行を検証・再現ビルドできます。
 
 </details>
 
