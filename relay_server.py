@@ -4608,7 +4608,7 @@ def set_autostart_enabled(enabled: bool) -> Tuple[bool, str]:
                     "/F",
                 ],
                 capture_output=True,
-                text=True,
+                text=True, encoding="utf-8", errors="ignore",
                 timeout=5.0,
                 creationflags=0x08000000,
             )
@@ -4617,7 +4617,7 @@ def set_autostart_enabled(enabled: bool) -> Tuple[bool, str]:
             res = subprocess.run(
                 ["schtasks", "/Delete", "/TN", "PathfinderRelayAutostart", "/F"],
                 capture_output=True,
-                text=True,
+                text=True, encoding="utf-8", errors="ignore",
                 timeout=5.0,
                 creationflags=0x08000000,
             )
@@ -4778,7 +4778,7 @@ def _compute_safety_proof() -> Dict[str, Any]:
                     f"(Get-AuthenticodeSignature '{wd_path}').Status.ToString() + ' | ' + (Get-AuthenticodeSignature '{wd_path}').SignerCertificate.Subject",
                 ],
                 capture_output=True,
-                text=True,
+                text=True, encoding="utf-8", errors="ignore",
                 timeout=4.0,
                 creationflags=0x08000000,
             )
@@ -4795,7 +4795,7 @@ def _compute_safety_proof() -> Dict[str, Any]:
                 "(Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\CI\\Policy' -ErrorAction SilentlyContinue).VerifiedAndReputablePolicyState",
             ],
             capture_output=True,
-            text=True,
+            text=True, encoding="utf-8", errors="ignore",
             timeout=3.0,
             creationflags=0x08000000,
         )
@@ -4877,7 +4877,7 @@ def _run_mtu_discover(target_ip: str = "5.101.218.35") -> Dict[str, Any]:
             res = subprocess.run(
                 ["ping", "-n", "1", "-w", "900", "-f", "-l", str(mid), target_ip],
                 capture_output=True,
-                text=True,
+                text=True, encoding="utf-8", errors="ignore",
                 timeout=2.0,
                 creationflags=0x08000000,
             )
@@ -5229,7 +5229,7 @@ def make_control_handler(
                     res = subprocess.run(
                         ["ipconfig", "/flushdns"],
                         capture_output=True,
-                        text=True,
+                        text=True, encoding="utf-8", errors="ignore",
                         timeout=4.0,
                         creationflags=0x08000000,
                     )
@@ -5238,7 +5238,7 @@ def make_control_handler(
                     res = subprocess.run(
                         ["route", "print", "0.0.0.0"],
                         capture_output=True,
-                        text=True,
+                        text=True, encoding="utf-8", errors="ignore",
                         timeout=4.0,
                         creationflags=0x08000000,
                     )
@@ -5443,7 +5443,7 @@ def make_control_handler(
                         w_res = subprocess.run(
                             ["netsh", "wlan", "show", "interfaces"],
                             capture_output=True,
-                            text=True,
+                            text=True, encoding="utf-8", errors="ignore",
                             timeout=2.5,
                             creationflags=0x08000000,
                         )
