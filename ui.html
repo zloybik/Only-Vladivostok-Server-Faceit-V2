@@ -1347,23 +1347,21 @@
   <div class="app-shell">
     <!-- Header -->
     <div class="header">
-      <div class="header-brand">
+      <div class="header-brand" style="min-width:0;">
         <img src="/pathfinder-upper.png" alt="Pathfinder" />
-        <div class="header-text">
+        <div class="header-text" style="min-width:0;">
           <h1>PATHFINDER</h1>
-          <p>WINDIVERT RELAY v2.2.0-beta <span id="vpnBadge" style="display:none;color:#38bdf8;font-weight:700;"></span></p>
+          <p style="white-space:nowrap;">RELAY v2.2.0-beta <span id="vpnBadge" style="display:none;color:#38bdf8;font-weight:700;"></span></p>
         </div>
       </div>
-      <div class="header-controls">
-        <button type="button" class="mini-btn" style="color:#4ade80; border-color:#23542f; padding:4px 8px; font-size:10px;" title="Open Live FACEIT & Route Radar Map (Key: R)" onclick="openFullMap('live')">⛶ Radar</button>
-        <button type="button" class="mini-btn" title="Switch UI Theme (Dark/FACEIT/Cyan/Sakura/Light/Cyber/Matrix)" onclick="cycleUiTheme()">🎨</button>
-        <button type="button" id="btnWidgetMode" class="mini-btn" title="Toggle 320px Desktop Widget Mode" onclick="toggleWidgetMode()">320</button>
-        <button type="button" id="btnMiniHud" class="mini-btn" title="Toggle Compact Mini-HUD Mode" onclick="toggleMiniHud()">Mini</button>
+      <div class="header-controls" style="flex-shrink:0;gap:4px;">
+        <button type="button" class="mini-btn" style="color:#4ade80; border-color:#23542f; padding:3px 6px; font-size:10px; white-space:nowrap;" title="Open Live FACEIT & Route Radar Map (Key: R)" onclick="openFullMap('live')">⛶ Radar</button>
+        <button type="button" class="mini-btn" style="padding:3px 5px;" title="Switch UI Theme (Dark/FACEIT/Cyan/Sakura/Light/Cyber/Matrix)" onclick="cycleUiTheme()">🎨</button>
+        <button type="button" id="btnMiniHud" class="mini-btn" style="padding:3px 5px;" title="Toggle Compact Mini-HUD Mode" onclick="toggleMiniHud()">Mini</button>
         <button type="button" id="helpBtn" class="help-btn" title="About / FAQ / Setup Wizard" onclick="toggleAbout()">?</button>
         <div class="lang-switch">
           <button type="button" class="lang-btn active" data-lang="ja" onclick="setLang('ja')">JA</button>
           <button type="button" class="lang-btn" data-lang="en" onclick="setLang('en')">EN</button>
-          <button type="button" class="lang-btn" data-lang="ru" onclick="setLang('ru')">RU</button>
         </div>
       </div>
     </div>
@@ -1939,6 +1937,7 @@
           <button type="button" class="btn btn-sm" style="color:#86efac;border-color:#23542f;" onclick="openSafetyProof()">🛡️ Verify Safety</button>
           <button type="button" class="btn btn-sm" onclick="generateShareWinCard()">🖼️ Share Win Card</button>
           <button type="button" class="btn btn-sm" onclick="openLanQrModal()">📱 Phone QR</button>
+          <button type="button" id="btnWidgetMode" class="btn btn-sm" onclick="toggleWidgetMode()">📐 320px Widget</button>
           <button type="button" class="btn btn-sm" onclick="downloadDiagBundle()">📦 Issue Bundle</button>
           <a class="btn btn-sm" style="text-decoration:none;" href="/api-docs" target="_blank" rel="noopener">🔌 API Docs</a>
           <button type="button" class="btn btn-sm" onclick="regenerateAuthToken()">🔐 Regen Token</button>
@@ -7487,19 +7486,6 @@
         `<div><b>Step 3:</b> Queue up! Closing during a match is optional (cs2.exe is auto-bypassed at 0ms).</div>`;
       modal.classList.add("open");
     }
-
-    // Add RU language pack (#42) using ASCII-safe unicode escapes
-    I18N.ru = Object.assign({}, I18N.en, {
-      tabServers: "\u0421\u0435\u0440\u0432\u0435\u0440\u044b",
-      tabDelay: "\u0417\u0430\u0434\u0435\u0440\u0436\u043a\u0430",
-      tabProcess: "\u041f\u0440\u043e\u0446\u0435\u0441\u0441",
-      tabLive: "\u041b\u0430\u0439\u0432",
-      secPriority: "\u041f\u0440\u0438\u043e\u0440\u0438\u0442\u0435\u0442\u043d\u044b\u0435 \u0441\u0435\u0440\u0432\u0435\u0440\u044b (0ms)",
-      vladTitle: "\u0412\u043b\u0430\u0434\u0438\u0432\u043e\u0441\u0442\u043e\u043a",
-      nskTitle: "\u041d\u043e\u0432\u043e\u0441\u0438\u0431\u0438\u0440\u0441\u043a",
-      btnPanic: "\u0421\u0411\u0420\u041e\u0421 (PANIC 0ms)",
-      btnApply: "\u041f\u0440\u0438\u043c\u0435\u043d\u0438\u0442\u044c",
-    });
 
     async function saveCustomProfile() {
       const inp = document.getElementById("profileNameInput");

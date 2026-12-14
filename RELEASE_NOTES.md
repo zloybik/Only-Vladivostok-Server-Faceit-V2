@@ -35,7 +35,7 @@
 - **`run_no_exe.ps1`**: 1-click Windows 11 launcher using official signed Python — zero Smart App Control blocks.
 
 ## 4. 🎨 Streamer, Themes, Languages & Sharing
-- **7 UI Themes** (added **Light**, **Cyber Neon**, **Matrix Green**), **Custom Glassmorphism Wallpaper**, **`320px` Desktop Widget Mode**, **JP / EN / RU** language switcher, **4 Sound Packs** (*Soft Chime / CS2 C4 / 8-Bit / Sonar*), and optional **TTS Voice Announcer**.
+- **7 UI Themes** (added **Light**, **Cyber Neon**, **Matrix Green**), **Custom Glassmorphism Wallpaper**, **`320px` Desktop Widget Mode**, **4 Sound Packs** (*Soft Chime / CS2 C4 / 8-Bit / Sonar*), and optional **TTS Voice Announcer**.
 - **Transparent OBS Mini-Radar (`/obs-radar`)**, **Interactive FACEIT CQS Calculator**, **`1200×675` X/Twitter Share Win Card**, **LAN Phone Control QR**, **3-Step Quick Setup Wizard**, and **Session Uptime + Blocked Probes** counter.
 
 ---
@@ -44,4 +44,4 @@
 - **Make Vladivostok Ping 1ms 大幅強化**: 目標Pingスライダー（`1〜60ms`）・ガウス揺らぎ（Humanize）・GeoIP都市自動マッチ（VDK/NSK）・自動オフタイマー・`⚡ Test` 疎通テスト・表示Ping vs 実Ping比較を追加。
 - **3D地球儀 & 24本の光ケーブル**: ドラッグ回転対応の `🌐 3D` 地球儀、主要7カ所のIXP（`JPIX/BBIX/KINX/HKIX/MSK-IX/DE-CIX`）、`📡 Sweep`、光速パルス計算、3ルート比較スロット、Google Earth `.KML` 出力に対応。
 - **診断 & Win11対応**: セッションPing推移グラフ、50連UDPバースト損失テスト、Path MTU自動探索、VPN/ExitLag自動検出、`🛡️ Verify Safety`（SHA-256・`WinDivert64.sys`署名検証）、Windows 11 Smart App Control を回避して公式Pythonで即起動できる `run_no_exe.ps1` を同梱。
-- **UI・配信者機能**: 全7テーマ（Light/Cyber/Matrix追加）、壁紙グラスモーフィズム、`320px`ウィジェット、日/英/露（JA/EN/RU）切替、4種の効果音パック、TTS音声通知、透明OBSミニレーダー（`/obs-radar`）、FACEIT CQSシミュレーター、`1200×675` Share Win Card、Discord/Telegram通知に対応。
+- **UI・配信者機能**: 全7テーマ（Light/Cyber/Matrix追加）、壁紙グラスモーフィズム、`320px`ウィジェット、4種の効果音パック、TTS音声通知、透明OBSミニレーダー（`/obs-radar`）、FACEIT CQSシミュレーター、`1200×675` Share Win Card、Discord/Telegram通知に対応。
