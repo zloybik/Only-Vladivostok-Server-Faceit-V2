@@ -76,7 +76,7 @@
   "delay": {
     "global_enabled": true,
     "ban_mode": "drop",
-    "strict_whitelist": false,
+    "strict_whitelist": true,
     "dry_run": false,
     "extra_delay_ms": 1000,
     "jitter_ms": 0,
@@ -125,7 +125,20 @@
     "local_host": "127.0.0.1",
     "local_port": 27015,
     "echo_enabled": true,
-    "responder_mode": "probe"
+    "responder_mode": "probe",
+    "target_ping_ms": 0,
+    "jitter_ms": 0.0,
+    "humanize_curve": false,
+    "auto_geoip_cities": [],
+    "auto_disable_min": 0
+  },
+  "webhook": {
+    "enabled": false,
+    "discord_url": "",
+    "telegram_token": "",
+    "telegram_chat_id": "",
+    "on_sync_ready": true,
+    "on_ac_wave": false
   },
   "vvo_probe": {
     "enabled": true,
@@ -313,10 +326,12 @@
     },
     "Finland / Helsinki": {
       "ips": [
+        "62.238.45.226",
         "65.108.135.105",
         "95.216.224.31"
       ],
       "subnets_24": [
+        "62.238.45.0/24",
         "65.108.135.0/24",
         "95.216.224.0/24"
       ]

@@ -127,7 +127,7 @@ def is_private_or_special_ipv4(ip_str: str) -> bool:
     return False
 
 
-APP_VERSION = "2.1.1-beta"
+APP_VERSION = "2.2.0-beta"
 
 
 def _norm_geo_name(name: str) -> str:
@@ -1360,6 +1360,7 @@ class PolicyEngine:
         self._discovered_dirty: bool = False
         self._last_discovered_save: float = 0.0
         self._flush_callback: Optional[Callable[[], None]] = None
+        self._config_history: List[Dict[str, Any]] = []
         self._rebuild()
 
     def set_flush_callback(self, cb: Callable[[], None]) -> None:
@@ -1764,6 +1765,15 @@ class PolicyEngine:
         return self.status_snapshot()
 
     def save_to_disk(self, quiet: bool = False) -> None:
+        try:
+            if os.path.isfile(self.config_path):
+                with open(self.config_path, "r", encoding="utf-8") as prev_fh:
+                    prev_cfg = json.load(prev_fh)
+                self._config_history.append(prev_cfg)
+                if len(self._config_history) > 3:
+                    self._config_history = self._config_history[-3:]
+        except Exception:
+            pass
         tmp_path = f"{self.config_path}.tmp"
         with open(tmp_path, "w", encoding="utf-8") as fh:
             json.dump(self.config, fh, indent=2)
@@ -1771,6 +1781,140 @@ class PolicyEngine:
         os.replace(tmp_path, self.config_path)
         if not quiet:
             log.info("Saved updated config to %s", self.config_path)
+
+    def undo_config(self) -> Dict[str, Any]:
+        with self._lock:
+            if not self._config_history:
+                raise ValueError("No config backup available to undo")
+            prev = self._config_history.pop()
+            self.config.clear()
+            self.config.update(prev)
+            self.rules_changed_ts = time.monotonic()
+            self._rebuild()
+            tmp_path = f"{self.config_path}.tmp"
+            with open(tmp_path, "w", encoding="utf-8") as fh:
+                json.dump(self.config, fh, indent=2)
+                fh.write("\n")
+            os.replace(tmp_path, self.config_path)
+        self._trigger_flush()
+        return self.status_snapshot()
+
+    def update_city_delay(self, city: str, delay_ms: int) -> Dict[str, Any]:
+        c_key = _norm_geo_name(city)
+        if not c_key:
+            raise ValueError("City name is required")
+        ms = max(0, min(3000, int(delay_ms or 0)))
+        with self._lock:
+            cd = self.config.setdefault("delay", {}).setdefault("city_custom_delays", {})
+            if ms > 0:
+                cd[c_key] = ms
+            else:
+                cd.pop(c_key, None)
+            self.rules_changed_ts = time.monotonic()
+            self._rebuild()
+            self.save_to_disk(quiet=True)
+        self._trigger_flush()
+        return self.status_snapshot()
+
+    def learn_whitelist(self, ips: List[str]) -> Dict[str, Any]:
+        valid: List[str] = []
+        for raw in ips:
+            s = str(raw or "").strip()
+            try:
+                ipaddress.IPv4Address(s)
+                valid.append(s)
+            except ValueError:
+                continue
+        with self._lock:
+            cur = list(self.config.get("bypass_ips", []))
+            seen = {x.lower() for x in cur}
+            added = 0
+            for ip_s in valid:
+                if ip_s.lower() not in seen:
+                    cur.append(ip_s)
+                    seen.add(ip_s.lower())
+                    added += 1
+            if added:
+                self.config["bypass_ips"] = cur
+                self.rules_changed_ts = time.monotonic()
+                self._rebuild()
+                self.save_to_disk(quiet=True)
+        if added:
+            self._trigger_flush()
+        return {"added": added, "status": self.status_snapshot()}
+
+    def update_webhook(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        with self._lock:
+            wcfg = self.config.setdefault(
+                "webhook",
+                {
+                    "enabled": False,
+                    "discord_url": "",
+                    "telegram_token": "",
+                    "telegram_chat_id": "",
+                    "on_sync_ready": True,
+                    "on_ac_wave": False,
+                },
+            )
+            if "enabled" in payload:
+                wcfg["enabled"] = bool(payload["enabled"])
+            if "discord_url" in payload:
+                wcfg["discord_url"] = str(payload["discord_url"] or "").strip()
+            if "telegram_token" in payload:
+                wcfg["telegram_token"] = str(payload["telegram_token"] or "").strip()
+            if "telegram_chat_id" in payload:
+                wcfg["telegram_chat_id"] = str(payload["telegram_chat_id"] or "").strip()
+            if "on_sync_ready" in payload:
+                wcfg["on_sync_ready"] = bool(payload["on_sync_ready"])
+            if "on_ac_wave" in payload:
+                wcfg["on_ac_wave"] = bool(payload["on_ac_wave"])
+            if payload.get("save", True):
+                self.save_to_disk(quiet=True)
+            return dict(wcfg)
+
+    def send_webhook(self, title: str, message: str, force: bool = False) -> Dict[str, Any]:
+        wcfg = self.config.get("webhook", {})
+        if not force and not wcfg.get("enabled"):
+            return {"ok": False, "skipped": True}
+        sent: List[str] = []
+        errors: List[str] = []
+        d_url = str(wcfg.get("discord_url", "")).strip()
+        if d_url.startswith("https://"):
+            try:
+                body = {"content": f"**{title}**\n{message}"}
+                if requests is not None:
+                    r = requests.post(d_url, json=body, timeout=5)
+                    if r.status_code < 300:
+                        sent.append("discord")
+                    else:
+                        errors.append(f"discord HTTP {r.status_code}")
+                else:
+                    import urllib.request
+                    req = urllib.request.Request(
+                        d_url,
+                        data=json.dumps(body).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req, timeout=5):
+                        sent.append("discord")
+            except Exception as exc:
+                errors.append(f"discord: {exc}")
+        tg_tok = str(wcfg.get("telegram_token", "")).strip()
+        tg_chat = str(wcfg.get("telegram_chat_id", "")).strip()
+        if tg_tok and tg_chat:
+            try:
+                t_url = f"https://api.telegram.org/bot{tg_tok}/sendMessage"
+                body = {"chat_id": tg_chat, "text": f"{title}\n{message}"}
+                if requests is not None:
+                    r = requests.post(t_url, json=body, timeout=5)
+                    if r.status_code < 300:
+                        sent.append("telegram")
+                    else:
+                        errors.append(f"telegram HTTP {r.status_code}")
+            except Exception as exc:
+                errors.append(f"telegram: {exc}")
+        return {"ok": bool(sent) and not errors, "sent": sent, "errors": errors}
 
     def manage_profiles(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         """Create/delete/apply custom profiles strictly limited to VDK & NSK."""
@@ -2038,17 +2182,25 @@ class LocalUdpRedirector:
         self._lock = threading.RLock()
         self._stop_event = threading.Event()
         self._inject_fn: Optional[Callable[[bytes, Any], None]] = None
+        self._geoip_fn: Optional[Callable[[str], Optional[GeoInfo]]] = None
 
         self.enabled: bool = True
         self.target_ip: str = "5.101.218.31"
         self.target_specs: List[str] = ["5.101.218.31", "5.101.218.35"]
         self._exact_ips: Set[str] = {"5.101.218.31", "5.101.218.35"}
         self._target_nets: List[ipaddress.IPv4Network] = []
-        self.target_ports: Set[int] = set()
+        self.target_ports: Set[int] = {27015}
         self.local_host: str = "127.0.0.1"
         self.local_port: int = 27999
         self.echo_enabled: bool = True
         self.responder_mode: str = "probe"  # "probe" (0x01->0x02) or "echo"
+        self.target_ping_ms: int = 0  # 0 = instant (<1ms), 1..100 = custom simulated RTT
+        self.jitter_ms: float = 0.0
+        self.humanize_curve: bool = False
+        self.auto_geoip_cities: List[str] = []  # e.g. ["Vladivostok"], ["Novosibirsk"]
+        self._auto_geoip_cities_l: Set[str] = set()
+        self.auto_disable_min: int = 0
+        self._disable_at_ts: float = 0.0
 
         # NAT table: (client_ip, client_src_port, orig_dst_ip, orig_dst_port) -> (proxy_sock, interface, sent_ts)
         self._nat_by_client: Dict[
@@ -2069,6 +2221,9 @@ class LocalUdpRedirector:
 
     def set_inject_fn(self, fn: Callable[[bytes, Any], None]) -> None:
         self._inject_fn = fn
+
+    def set_geoip_fn(self, fn: Callable[[str], Optional[GeoInfo]]) -> None:
+        self._geoip_fn = fn
 
     @staticmethod
     def _parse_target_specs(
@@ -2129,6 +2284,10 @@ class LocalUdpRedirector:
             for net in self._target_nets:
                 if ip_obj in net:
                     return True
+        if self._auto_geoip_cities_l and self._geoip_fn is not None:
+            geo = self._geoip_fn(remote_ip)
+            if geo is not None and geo.city and geo.city.strip().lower() in self._auto_geoip_cities_l:
+                return True
         return False
 
     def _load_from_config(self) -> None:
@@ -2143,7 +2302,7 @@ class LocalUdpRedirector:
             self._exact_ips = exact_ips
             self._target_nets = nets
             self.target_ip = specs[0] if specs else ""
-            raw_ports = rcfg.get("target_ports", [])
+            raw_ports = rcfg.get("target_ports", [27015])
             self.target_ports = {
                 int(p) for p in raw_ports if str(p).isdigit() and 1 <= int(p) <= 65535
             }
@@ -2152,6 +2311,19 @@ class LocalUdpRedirector:
             self.echo_enabled = bool(rcfg.get("echo_enabled", True))
             mode = str(rcfg.get("responder_mode", "probe")).strip().lower()
             self.responder_mode = mode if mode in ("probe", "echo") else "probe"
+            self.target_ping_ms = max(0, min(150, int(rcfg.get("target_ping_ms", 0) or 0)))
+            self.jitter_ms = max(0.0, min(20.0, float(rcfg.get("jitter_ms", 0.0) or 0.0)))
+            self.humanize_curve = bool(rcfg.get("humanize_curve", False))
+            raw_cities = rcfg.get("auto_geoip_cities", [])
+            if isinstance(raw_cities, str):
+                raw_cities = [c.strip() for c in raw_cities.split(",") if c.strip()]
+            self.auto_geoip_cities = [str(c).strip() for c in (raw_cities or []) if str(c).strip()]
+            self._auto_geoip_cities_l = {c.lower() for c in self.auto_geoip_cities}
+            self.auto_disable_min = max(0, min(240, int(rcfg.get("auto_disable_min", 0) or 0)))
+            if self.enabled and self.auto_disable_min > 0 and self._disable_at_ts <= 0:
+                self._disable_at_ts = time.monotonic() + self.auto_disable_min * 60.0
+            elif not self.enabled or self.auto_disable_min == 0:
+                self._disable_at_ts = 0.0
 
     def _stop_echo_server(self) -> None:
         sock = self._echo_sock
@@ -2210,14 +2382,41 @@ class LocalUdpRedirector:
             return data, "echo-fallback"
         return data, "echo"
 
+    def _compute_reply_delay_sec(self) -> float:
+        base_ms = float(self.target_ping_ms)
+        if base_ms <= 0.0:
+            return 0.0
+        jit = float(self.jitter_ms)
+        if self.humanize_curve:
+            sigma = jit if jit > 0.0 else max(0.6, min(2.5, base_ms * 0.06))
+            delay_ms = random.gauss(base_ms, sigma)
+        elif jit > 0.0:
+            delay_ms = base_ms + random.uniform(-jit, jit)
+        else:
+            delay_ms = base_ms
+        return max(0.0005, delay_ms / 1000.0)
+
     def _echo_loop(self, sock: socket.socket) -> None:
+        def _send_delayed(s: socket.socket, pkt: bytes, dst: Any) -> None:
+            try:
+                if not self._stop_event.is_set() and self._echo_sock is s:
+                    s.sendto(pkt, dst)
+            except OSError:
+                pass
+
         while not self._stop_event.is_set() and self._echo_sock is sock:
             try:
                 data, addr = sock.recvfrom(65535)
                 if not data:
                     continue
                 reply, kind = self._build_reply_payload(data)
-                sock.sendto(reply, addr)
+                delay_s = self._compute_reply_delay_sec()
+                if delay_s > 0.0008:
+                    t = threading.Timer(delay_s, _send_delayed, args=(sock, reply, addr))
+                    t.daemon = True
+                    t.start()
+                else:
+                    sock.sendto(reply, addr)
                 now = time.monotonic()
                 should_log = False
                 with self._lock:
@@ -2259,11 +2458,71 @@ class LocalUdpRedirector:
     def should_redirect(self, packet: Any, proto: str, remote_ip: str, port: int) -> bool:
         if not self.enabled or proto != "UDP" or not packet.is_outbound:
             return False
-        if not self._matches_target_ip(remote_ip):
+        if self._disable_at_ts > 0.0 and time.monotonic() >= self._disable_at_ts:
+            with self._lock:
+                self.enabled = False
+                self._disable_at_ts = 0.0
+                self._config.setdefault("local_udp_redirect", {})["enabled"] = False
+            log.info("Make Vladivostok Ping 1ms auto-disabled by timer.")
             return False
         if self.target_ports and port not in self.target_ports:
             return False
+        if not self._matches_target_ip(remote_ip):
+            return False
         return True
+
+    def self_test(self) -> Dict[str, Any]:
+        """Send a real 32-byte 0x01 probe packet to target_ip:27015 and verify 0x02 reply."""
+        target = self.target_ip or "5.101.218.31"
+        if "/" in target:
+            try:
+                net = ipaddress.IPv4Network(target, strict=False)
+                target = str(next(net.hosts(), net.network_address))
+            except ValueError:
+                target = "5.101.218.31"
+        port = sorted(self.target_ports)[0] if self.target_ports else 27015
+        sess = os.urandom(8)
+        seq_b = (1).to_bytes(8, "big")
+        ts_b = int(time.monotonic() * 1_000_000).to_bytes(8, "big")
+        probe = bytes([0xF0, 0x01, 0x01, 0x20, 0, 0, 0, 0]) + sess + seq_b + ts_b
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.settimeout(1.5)
+        try:
+            t0 = time.perf_counter()
+            s.sendto(probe, (target, port))
+            data, from_addr = s.recvfrom(1024)
+            rtt_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+            ok = (
+                len(data) == 32
+                and data[0] == 0xF0
+                and data[1] == 0x02
+                and data[8:32] == probe[8:32]
+            )
+            return {
+                "ok": ok,
+                "target_ip": target,
+                "from_ip": from_addr[0],
+                "port": from_addr[1],
+                "rtt_ms": rtt_ms,
+                "reply_type": f"0x{data[1]:02x}" if len(data) > 1 else "none",
+                "reply_len": len(data),
+                "enabled": self.enabled,
+            }
+        except socket.timeout:
+            return {
+                "ok": False,
+                "target_ip": target,
+                "port": port,
+                "error": "Timeout (1.5s) - check if 'Make Vladivostok Ping 1ms' is ON",
+                "enabled": self.enabled,
+            }
+        except OSError as exc:
+            return {"ok": False, "target_ip": target, "port": port, "error": str(exc), "enabled": self.enabled}
+        finally:
+            try:
+                s.close()
+            except Exception:
+                pass
 
     def handle_outbound(self, packet: Any) -> None:
         """Forward outbound UDP payload to 127.0.0.1:<local_port> and inject reply inbound."""
@@ -2393,6 +2652,21 @@ class LocalUdpRedirector:
                 m = str(payload["responder_mode"] or "probe").strip().lower()
                 if m in ("probe", "echo"):
                     rcfg["responder_mode"] = m
+            if "target_ping_ms" in payload:
+                rcfg["target_ping_ms"] = max(0, min(150, int(payload["target_ping_ms"] or 0)))
+            if "jitter_ms" in payload:
+                rcfg["jitter_ms"] = max(0.0, min(20.0, float(payload["jitter_ms"] or 0.0)))
+            if "humanize_curve" in payload:
+                rcfg["humanize_curve"] = bool(payload["humanize_curve"])
+            if "auto_geoip_cities" in payload:
+                cval = payload["auto_geoip_cities"]
+                if isinstance(cval, str):
+                    cval = [x.strip() for x in cval.split(",") if x.strip()]
+                rcfg["auto_geoip_cities"] = [str(x).strip() for x in (cval or []) if str(x).strip()]
+            if "auto_disable_min" in payload:
+                adm = max(0, min(240, int(payload["auto_disable_min"] or 0)))
+                rcfg["auto_disable_min"] = adm
+                self._disable_at_ts = (time.monotonic() + adm * 60.0) if (adm > 0 and rcfg.get("enabled", self.enabled)) else 0.0
             self._load_from_config()
             if port_changed or not self.enabled or not self.echo_enabled:
                 self._stop_echo_server()
@@ -2404,6 +2678,9 @@ class LocalUdpRedirector:
 
     def snapshot(self) -> Dict[str, Any]:
         with self._lock:
+            rem_sec = 0
+            if self.enabled and self._disable_at_ts > 0.0:
+                rem_sec = max(0, int(self._disable_at_ts - time.monotonic()))
             return {
                 "enabled": self.enabled,
                 "target_ip": self.target_ip,
@@ -2413,6 +2690,12 @@ class LocalUdpRedirector:
                 "local_port": self.local_port,
                 "echo_enabled": self.echo_enabled,
                 "responder_mode": self.responder_mode,
+                "target_ping_ms": self.target_ping_ms,
+                "jitter_ms": self.jitter_ms,
+                "humanize_curve": self.humanize_curve,
+                "auto_geoip_cities": list(self.auto_geoip_cities),
+                "auto_disable_min": self.auto_disable_min,
+                "auto_disable_rem_sec": rem_sec,
                 "redirected_out": self._redirected_out,
                 "injected_in": self._injected_in,
                 "probe_replies": self._probe_replies,
@@ -2453,6 +2736,13 @@ class WinDivertInterceptor:
         self.local_redirector = local_redirector
         if self.local_redirector is not None:
             self.local_redirector.set_inject_fn(self.inject_raw_inbound)
+            self.local_redirector.set_geoip_fn(self.resolver.lookup)
+        self._session_start_ts: float = time.monotonic()
+        self._known_ips_at_start: Set[str] = set()
+        for _rk, _rv in (config.get("discovered_regions", {}) or {}).items():
+            if isinstance(_rv, dict):
+                for _ip in _rv.get("ips", []) or []:
+                    self._known_ips_at_start.add(str(_ip))
 
         icfg = config.get("interceptor", {})
         self.filter_str = str(
@@ -2587,6 +2877,7 @@ class WinDivertInterceptor:
                 "proto": proto,
                 "port": port,
                 "hits": prev_hits + 1,
+                "is_new": ip_str not in self._known_ips_at_start,
                 "real_delay_ms": real_delay_ms,
                 "measured_rtt_ms": round(measured, 1) if measured is not None else None,
                 "last_seen": now,
@@ -2958,6 +3249,43 @@ class WinDivertInterceptor:
         self.socket_mapper.stop()
         self.resolver.close()
         log.info("WinDivert handle closed cleanly; normal network traffic restored.")
+
+    def restart_handle(self) -> bool:
+        """Re-open WinDivert handle cleanly after network adapter/VPN changes."""
+        if pydivert is None:
+            return False
+        self.delay_queue.flush_all()
+        with self._send_lock:
+            old = self._handle
+            self._handle = None
+        if old is not None:
+            try:
+                old.close()
+            except Exception:
+                pass
+        if self._capture_thread is not None:
+            self._capture_thread.join(timeout=1.5)
+        self._stop_event.clear()
+        new_handle = pydivert.WinDivert(
+            self.filter_str,
+            layer=pydivert.Layer.NETWORK,
+            priority=0,
+            flags=0,
+        )
+        new_handle.open()
+        try:
+            new_handle.set_param(pydivert.Param.QUEUE_LEN, self.queue_len)
+            new_handle.set_param(pydivert.Param.QUEUE_TIME, self.queue_time_ms)
+        except Exception:
+            pass
+        with self._send_lock:
+            self._handle = new_handle
+        self._capture_thread = threading.Thread(
+            target=self._capture_loop, name="windivert-capture", daemon=True
+        )
+        self._capture_thread.start()
+        log.info("WinDivert handle restarted cleanly.")
+        return True
 
 
 def _parse_version_tuple(tag: str) -> Tuple[int, ...]:
@@ -4380,6 +4708,263 @@ h1 {{ color:#4ade80; }} code {{ background:#181c26; padding:2px 6px; border-radi
 </body></html>"""
 
 
+def _detect_active_vpns(socket_mapper: ProcessSocketMapper) -> List[str]:
+    """Detect active gaming accelerators / VPNs via running process names."""
+    found: List[str] = []
+    checks = [
+        ("ExitLag", ("exitlag.exe", "exitlagservice.exe")),
+        ("GearUP", ("gearup.exe", "gearupbooster.exe", "uubooster.exe")),
+        ("Cloudflare WARP", ("warp-svc.exe", "cloudflare warp.exe")),
+        ("WireGuard", ("wireguard.exe",)),
+        ("Mullvad / OpenVPN", ("mullvad-daemon.exe", "openvpn.exe")),
+    ]
+    for label, procs in checks:
+        if any(socket_mapper.is_process_running(p) for p in procs):
+            found.append(label)
+    return found
+
+
+def _get_lan_ipv4() -> str:
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("1.1.1.1", 80))
+        ip = s.getsockname()[0]
+        s.close()
+        return str(ip)
+    except Exception:
+        return "127.0.0.1"
+
+
+def _compute_safety_proof() -> Dict[str, Any]:
+    """Compute SHA-256 hashes of core files and verify WinDivert64.sys Authenticode signature."""
+    import hashlib
+
+    files_out: List[Dict[str, Any]] = []
+    targets = [
+        ("relay_server.py", os.path.join(SCRIPT_DIR, "relay_server.py")),
+        ("ui.html", os.path.join(SCRIPT_DIR, "ui.html")),
+        ("config.json", os.path.join(SCRIPT_DIR, "config.json")),
+    ]
+    wd_path = ""
+    if pydivert is not None:
+        try:
+            cand = os.path.join(os.path.dirname(pydivert.__file__), "windivert_dll", "WinDivert64.sys")
+            if os.path.isfile(cand):
+                wd_path = cand
+                targets.append(("WinDivert64.sys", cand))
+        except Exception:
+            pass
+    for name, fpath in targets:
+        if os.path.isfile(fpath):
+            h = hashlib.sha256()
+            with open(fpath, "rb") as fh:
+                for chunk in iter(lambda: fh.read(65536), b""):
+                    h.update(chunk)
+            files_out.append(
+                {
+                    "name": name,
+                    "size_kb": round(os.path.getsize(fpath) / 1024.0, 1),
+                    "sha256": h.hexdigest(),
+                }
+            )
+    wd_sig = "Not found"
+    if wd_path:
+        try:
+            res = subprocess.run(
+                [
+                    "powershell",
+                    "-NoProfile",
+                    "-Command",
+                    f"(Get-AuthenticodeSignature '{wd_path}').Status.ToString() + ' | ' + (Get-AuthenticodeSignature '{wd_path}').SignerCertificate.Subject",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=4.0,
+                creationflags=0x08000000,
+            )
+            wd_sig = (res.stdout or "").strip() or "Unknown"
+        except Exception:
+            wd_sig = "Check failed"
+    sac_state = "unknown"
+    try:
+        res = subprocess.run(
+            [
+                "powershell",
+                "-NoProfile",
+                "-Command",
+                "(Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\CI\\Policy' -ErrorAction SilentlyContinue).VerifiedAndReputablePolicyState",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=3.0,
+            creationflags=0x08000000,
+        )
+        raw_v = (res.stdout or "").strip()
+        sac_state = {"0": "OFF", "1": "ON", "2": "Evaluation"}.get(raw_v, raw_v or "N/A")
+    except Exception:
+        pass
+    return {
+        "version": APP_VERSION,
+        "checked_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "windivert_signature": wd_sig,
+        "smart_app_control": sac_state,
+        "files": files_out,
+    }
+
+
+def _run_udp_burst_test(target_ip: str = "5.101.218.35", port: int = 27015, count: int = 50) -> Dict[str, Any]:
+    """Send a rapid 50-packet UDP burst to measure micro-loss and jitter."""
+    count = max(10, min(100, int(count)))
+    rtts: List[float] = []
+    lost = 0
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.settimeout(0.35)
+    sess = os.urandom(8)
+    try:
+        for i in range(1, count + 1):
+            ts_b = int(time.monotonic() * 1_000_000).to_bytes(8, "big")
+            pkt = bytes([0xF0, 0x01, 0x01, 0x20, 0, 0, 0, 0]) + sess + i.to_bytes(8, "big") + ts_b
+            t0 = time.perf_counter()
+            try:
+                s.sendto(pkt, (target_ip, port))
+                data, _ = s.recvfrom(512)
+                if data:
+                    rtts.append(round((time.perf_counter() - t0) * 1000.0, 2))
+                else:
+                    lost += 1
+            except socket.timeout:
+                lost += 1
+            except OSError:
+                lost += 1
+            time.sleep(0.015)
+    finally:
+        try:
+            s.close()
+        except Exception:
+            pass
+    loss_pct = round((lost / count) * 100.0, 1)
+    avg_ms = round(sum(rtts) / len(rtts), 2) if rtts else None
+    min_ms = min(rtts) if rtts else None
+    max_ms = max(rtts) if rtts else None
+    jitter = (
+        round(sum(abs(rtts[i] - rtts[i - 1]) for i in range(1, len(rtts))) / max(1, len(rtts) - 1), 2)
+        if len(rtts) > 1
+        else 0.0
+    )
+    return {
+        "ok": True,
+        "target_ip": target_ip,
+        "port": port,
+        "sent": count,
+        "received": len(rtts),
+        "lost": lost,
+        "loss_pct": loss_pct,
+        "min_ms": min_ms,
+        "avg_ms": avg_ms,
+        "max_ms": max_ms,
+        "jitter_ms": jitter,
+    }
+
+
+def _run_mtu_discover(target_ip: str = "5.101.218.35") -> Dict[str, Any]:
+    """Binary-search optimal Path MTU (payload 1200..1472 -> MTU 1228..1500) via ping -f -l."""
+    lo, hi = 1200, 1472
+    best = 1200
+    steps: List[Dict[str, Any]] = []
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        try:
+            res = subprocess.run(
+                ["ping", "-n", "1", "-w", "900", "-f", "-l", str(mid), target_ip],
+                capture_output=True,
+                text=True,
+                timeout=2.0,
+                creationflags=0x08000000,
+            )
+            out_l = (res.stdout or "").lower()
+            ok = (res.returncode == 0) and ("fragment" not in out_l) and ("100%" not in out_l)
+        except Exception:
+            ok = False
+        steps.append({"payload": mid, "mtu": mid + 28, "ok": ok})
+        if ok:
+            best = mid
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    return {
+        "ok": True,
+        "target_ip": target_ip,
+        "best_payload": best,
+        "optimal_mtu": best + 28,
+        "steps": steps,
+    }
+
+
+def _recommend_exitlag_node(vvo_snap: Dict[str, Any]) -> Dict[str, str]:
+    """Recommend best ExitLag node based on current Vladivostok ping & trace."""
+    ping_ms = vvo_snap.get("ping_ms")
+    alt_ms = vvo_snap.get("compare_ping_ms")
+    if ping_ms is None:
+        return {"node": "RU Khabarovsk 01", "reason": "VVO ping unavailable — try RU Khabarovsk 01 or RU Vladivostok 01"}
+    if ping_ms <= 45:
+        return {"node": "Direct ISP (No ExitLag needed)", "reason": f"Direct route is already fast ({ping_ms}ms)"}
+    if ping_ms >= 140:
+        return {"node": "RU Khabarovsk 01 (for FACEIT)", "reason": f"Detour detected ({ping_ms}ms) — RU Khabarovsk 01 bypasses Europe/US detours"}
+    if alt_ms is not None and alt_ms < ping_ms - 15:
+        return {"node": "RU Vladivostok 01", "reason": f"Alt node is faster ({alt_ms}ms vs {ping_ms}ms) — try RU Vladivostok 01"}
+    return {"node": "RU Khabarovsk 01 / JP Tokyo 02", "reason": f"Moderate ping ({ping_ms}ms) — test Khabarovsk 01 vs Tokyo 02"}
+
+
+def _render_obs_radar_html(auth_token: str) -> str:
+    return f"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>PATHFINDER OBS Mini-Radar</title>
+<style>
+  html,body{{margin:0;padding:0;background:transparent;overflow:hidden;font-family:monospace;}}
+  .wrap{{width:260px;height:260px;position:relative;border-radius:50%;background:radial-gradient(circle,rgba(12,18,28,0.86) 0%,rgba(8,10,16,0.92) 100%);border:1.5px solid rgba(34,211,238,0.45);box-shadow:0 0 18px rgba(0,0,0,0.6);}}
+  canvas{{width:260px;height:260px;display:block;border-radius:50%;}}
+  .hud{{position:absolute;bottom:10px;left:0;right:0;text-align:center;font-size:10px;color:#e2e8f0;text-shadow:0 1px 4px #000;pointer-events:none;}}
+</style></head><body>
+<div class="wrap"><canvas id="c" width="260" height="260"></canvas><div class="hud" id="h">PATHFINDER RADAR</div></div>
+<script>
+const TOKEN={json.dumps(auth_token)};
+const cv=document.getElementById("c"),ctx=cv.getContext("2d"),hud=document.getElementById("h");
+let peers=[],angle=0,vvoMs="--",strict=false;
+async function poll(){{
+  try{{
+    const r=await fetch("/status",{{headers:{{Authorization:"Bearer "+TOKEN}}}});
+    const d=await r.json(); const s=d.status||{{}};
+    peers=s.telemetry_peers||[];
+    const lr=s.local_udp_redirect||{{}};
+    vvoMs=(lr.enabled && lr.last_rtt_ms!=null)?(lr.last_rtt_ms+"ms"):((s.vvo_probe&&s.vvo_probe.ping_ms!=null)?(s.vvo_probe.ping_ms+"ms"):"--");
+    strict=!!s.strict_whitelist;
+    const ban=peers.filter(p=>p.verdict==="drop"||p.verdict==="delay").length;
+    const ok=peers.filter(p=>p.verdict==="pass").length;
+    hud.textContent=`VVO ${{vvoMs}} | BAN:${{ban}} OK:${{ok}}`;
+  }}catch(e){{}}
+}}
+function draw(){{
+  ctx.clearRect(0,0,260,260);
+  const cx=130,cy=130;
+  ctx.strokeStyle="rgba(34,211,238,0.18)"; ctx.lineWidth=1;
+  [40,80,118].forEach(r=>{{ctx.beginPath();ctx.arc(cx,cy,r,0,Math.PI*2);ctx.stroke();}});
+  ctx.beginPath();ctx.moveTo(cx,12);ctx.lineTo(cx,248);ctx.moveTo(12,cy);ctx.lineTo(248,cy);ctx.stroke();
+  angle=(angle+0.04)%(Math.PI*2);
+  ctx.beginPath();ctx.moveTo(cx,cy);ctx.arc(cx,cy,120,angle-0.45,angle);ctx.closePath();
+  ctx.fillStyle="rgba(34,211,238,0.16)";ctx.fill();
+  peers.forEach((p,i)=>{{
+    const a=((i*137.5)%360)*Math.PI/180;
+    const dist=(p.verdict==="pass")?42:82+((i*17)%30);
+    const x=cx+Math.cos(a)*dist, y=cy+Math.sin(a)*dist;
+    ctx.beginPath();ctx.arc(x,y,p.verdict==="pass"?4.5:3,0,Math.PI*2);
+    ctx.fillStyle=(p.verdict==="pass")?"#22c55e":"#ef4444";ctx.fill();
+  }});
+  ctx.beginPath();ctx.arc(cx,cy,4,0,Math.PI*2);ctx.fillStyle="#38bdf8";ctx.fill();
+  requestAnimationFrame(draw);
+}}
+poll(); setInterval(poll,2500); draw();
+</script></body></html>"""
+
+
 def make_control_handler(
     engine: PolicyEngine,
     interceptor: WinDivertInterceptor,
@@ -4426,11 +5011,19 @@ def make_control_handler(
             merged = dict(snap)
             merged.update(interceptor.stats())
             merged["update"] = updater.snapshot()
-            merged["vvo_probe"] = vvo_probe.snapshot()
+            vp_snap = vvo_probe.snapshot()
+            merged["vvo_probe"] = vp_snap
             merged["auto_safe"] = auto_safe.snapshot()
             merged["hotkeys"] = hotkeys.snapshot()
-            merged["local_udp_redirect"] = local_redirector.snapshot()
+            lr_snap = local_redirector.snapshot()
+            lr_snap["real_vvo_ping_ms"] = vp_snap.get("ping_ms")
+            merged["local_udp_redirect"] = lr_snap
             merged["autostart_enabled"] = get_autostart_enabled()
+            merged["active_vpns"] = _detect_active_vpns(interceptor.socket_mapper)
+            merged["exitlag_rec"] = _recommend_exitlag_node(vp_snap)
+            merged["uptime_sec"] = int(time.monotonic() - interceptor._session_start_ts)
+            merged["config_undo_count"] = len(engine._config_history)
+            merged["webhook"] = dict(engine.config.get("webhook", {}))
             return merged
 
         def do_GET(self) -> None:
@@ -4476,6 +5069,16 @@ def make_control_handler(
                 self.wfile.write(raw)
                 return
 
+            if path == "/obs-radar":
+                raw = _render_obs_radar_html(expected_token).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+
             if path == "/api-docs":
                 raw = _render_api_docs_html().encode("utf-8")
                 self.send_response(200)
@@ -4495,6 +5098,21 @@ def make_control_handler(
                 )
             elif path == "/config/export":
                 self._send_json(200, engine.export_backup())
+            elif path == "/safety-proof":
+                self._send_json(200, {"ok": True, "proof": _compute_safety_proof()})
+            elif path == "/lan-qr":
+                lan_ip = _get_lan_ipv4()
+                c_port = int(engine.config.get("control", {}).get("port", 9090))
+                self._send_json(
+                    200,
+                    {
+                        "ok": True,
+                        "lan_ip": lan_ip,
+                        "port": c_port,
+                        "url": f"http://{lan_ip}:{c_port}/",
+                        "local_only": str(engine.config.get("control", {}).get("listen_host", "127.0.0.1")) == "127.0.0.1",
+                    },
+                )
             elif path == "/sockets":
                 with interceptor.socket_mapper._lock:
                     udp_socks = [
@@ -4640,6 +5258,53 @@ def make_control_handler(
                         200,
                         {"ok": True, "status": self._full_status(engine.status_snapshot())},
                     )
+                elif path == "/local-redirect/test":
+                    res = local_redirector.self_test()
+                    self._send_json(200, res)
+                elif path == "/city-delay":
+                    snap = engine.update_city_delay(
+                        str(payload.get("city", "")),
+                        int(payload.get("delay_ms", 0) or 0),
+                    )
+                    self._send_json(200, {"ok": True, "status": self._full_status(snap)})
+                elif path == "/whitelist/learn":
+                    peers = interceptor.stats().get("telemetry_peers", [])
+                    green_ips = [p["ip"] for p in peers if p.get("verdict") == "pass" and p.get("ip")]
+                    res = engine.learn_whitelist(green_ips)
+                    self._send_json(
+                        200,
+                        {"ok": True, "added": res["added"], "status": self._full_status(res["status"])},
+                    )
+                elif path == "/config/undo":
+                    snap = engine.undo_config()
+                    self._send_json(200, {"ok": True, "status": self._full_status(snap)})
+                elif path == "/windivert/restart":
+                    ok = interceptor.restart_handle()
+                    self._send_json(
+                        200,
+                        {"ok": ok, "status": self._full_status(engine.status_snapshot())},
+                    )
+                elif path == "/webhook":
+                    wcfg = engine.update_webhook(payload)
+                    self._send_json(
+                        200,
+                        {"ok": True, "webhook": wcfg, "status": self._full_status(engine.status_snapshot())},
+                    )
+                elif path == "/webhook/test":
+                    res = engine.send_webhook(
+                        "PATHFINDER Alert Test",
+                        f"Webhook connected! Version v{APP_VERSION} — Vladivostok ready.",
+                        force=True,
+                    )
+                    self._send_json(200, res)
+                elif path == "/diag/udp-burst":
+                    t_ip = str(payload.get("ip") or vvo_probe.target_ip or "5.101.218.35").strip()
+                    res = _run_udp_burst_test(t_ip, port=27015, count=int(payload.get("count", 50) or 50))
+                    self._send_json(200, res)
+                elif path == "/diag/mtu-discover":
+                    t_ip = str(payload.get("ip") or vvo_probe.target_ip or "5.101.218.35").strip()
+                    res = _run_mtu_discover(t_ip)
+                    self._send_json(200, res)
                 elif path == "/network-doctor":
                     dns_stats = vvo_probe._run_ping_stats("1.1.1.1", count=2)
                     dns_ms = dns_stats.get("ping_ms")
@@ -4754,6 +5419,27 @@ def make_control_handler(
                                 if wifi_on
                                 else "Ethernet / Wired adapter"
                             ),
+                        }
+                    )
+                    # Smart App Control + WinDivert Signature + Timer check (#28, #33)
+                    proof = _compute_safety_proof()
+                    sac = proof.get("smart_app_control", "N/A")
+                    wd_sig = proof.get("windivert_signature", "Unknown")
+                    checks.append(
+                        {
+                            "id": "sac",
+                            "status": "warn" if sac == "ON" else "ok",
+                            "label": "Smart App Control & WinDivert Sig",
+                            "detail": f"SAC: {sac} | WinDivert64.sys: {wd_sig[:60]}",
+                        }
+                    )
+                    vpns = _detect_active_vpns(interceptor.socket_mapper)
+                    checks.append(
+                        {
+                            "id": "vpn",
+                            "status": "ok",
+                            "label": "Active VPN / GPN",
+                            "detail": (", ".join(vpns) if vpns else "None detected (Direct ISP)"),
                         }
                     )
                     fails = sum(1 for c in checks if c["status"] == "fail")

@@ -42,7 +42,14 @@
       border-radius: 10px;
       padding: 14px;
       box-shadow: 0 18px 50px rgba(0, 0, 0, 0.7);
+      transition: max-width 0.2s ease;
     }
+    body.widget-mode .app-shell { max-width: 320px; padding: 10px; }
+    body.has-wallpaper { background-size: cover !important; background-position: center !important; background-attachment: fixed !important; }
+    body.has-wallpaper .app-shell { background: rgba(17, 17, 17, 0.84) !important; backdrop-filter: blur(10px); }
+    body.theme-light { --bg: #f8fafc; --outer-bg: #e2e8f0; --card-bg: #ffffff; --border: #cbd5e1; --border-focus: #94a3b8; --text: #0f172a; --text-muted: #475569; --accent: #0f172a; }
+    body.theme-cyber { --bg: #090617; --outer-bg: #04020a; --card-bg: #120d29; --border: #3b2478; --border-focus: #a855f7; --text: #f3e8ff; --text-muted: #a78bfa; --accent: #22d3ee; }
+    body.theme-matrix { --bg: #040d06; --outer-bg: #020603; --card-bg: #07170b; --border: #14532d; --border-focus: #22c55e; --text: #dcfce7; --text-muted: #4ade80; --accent: #22c55e; }
 
     /* Header */
     .header {
@@ -1344,17 +1351,19 @@
         <img src="/pathfinder-upper.png" alt="Pathfinder" />
         <div class="header-text">
           <h1>PATHFINDER</h1>
-          <p>WINDIVERT RELAY v2.1.0-beta</p>
+          <p>WINDIVERT RELAY v2.2.0-beta <span id="vpnBadge" style="display:none;color:#38bdf8;font-weight:700;"></span></p>
         </div>
       </div>
       <div class="header-controls">
         <button type="button" class="mini-btn" style="color:#4ade80; border-color:#23542f; padding:4px 8px; font-size:10px;" title="Open Live FACEIT & Route Radar Map (Key: R)" onclick="openFullMap('live')">⛶ Radar</button>
-        <button type="button" class="mini-btn" title="Switch UI Theme (Dark / FACEIT / Cyan / Sakura)" onclick="cycleUiTheme()">🎨</button>
+        <button type="button" class="mini-btn" title="Switch UI Theme (Dark/FACEIT/Cyan/Sakura/Light/Cyber/Matrix)" onclick="cycleUiTheme()">🎨</button>
+        <button type="button" id="btnWidgetMode" class="mini-btn" title="Toggle 320px Desktop Widget Mode" onclick="toggleWidgetMode()">320</button>
         <button type="button" id="btnMiniHud" class="mini-btn" title="Toggle Compact Mini-HUD Mode" onclick="toggleMiniHud()">Mini</button>
         <button type="button" id="helpBtn" class="help-btn" title="About / FAQ / Setup Wizard" onclick="toggleAbout()">?</button>
         <div class="lang-switch">
           <button type="button" class="lang-btn active" data-lang="ja" onclick="setLang('ja')">JA</button>
           <button type="button" class="lang-btn" data-lang="en" onclick="setLang('en')">EN</button>
+          <button type="button" class="lang-btn" data-lang="ru" onclick="setLang('ru')">RU</button>
         </div>
       </div>
     </div>
@@ -1374,12 +1383,17 @@
         <div class="faq-a">Your ISP is detouring traffic overseas (EU/US/SG). Click Trace to inspect hops, route FACEIT via ExitLag (RU Khabarovsk), or use the ISP Ticket generator in Live tab.</div>
       </div>
       <div class="faq-item">
+        <div class="faq-q">Q: Windows 11 Smart App Control blocked PathfinderRelay.exe?</div>
+        <div class="faq-a">Smart App Control blocks all unsigned .exe files. Use PathfinderRelay-source.zip + start.bat (or run_no_exe.ps1) with official Python from python.org — zero Windows security changes needed.</div>
+      </div>
+      <div class="faq-item">
         <div class="faq-q">Q: Shortcuts &amp; Quick Setup</div>
-        <div class="faq-a">Keys: [R] Radar, [T] Trace, [B] Benchmark, [P] Privacy Mode, [Space] Refresh.</div>
+        <div class="faq-a">Keys: [R] Radar, [T] Trace, [B] Benchmark, [P] Privacy Mode, [Space] Refresh, [Ctrl+K] Command Palette.</div>
       </div>
       <div style="margin-top:8px; display:flex; gap:6px;">
         <button type="button" class="btn btn-sm" style="flex:1; color:#86efac; border-color:#23542f;" onclick="applyQuickProfile('vdk'); toggleAbout();">1-Click Setup: VDK Only</button>
         <button type="button" class="btn btn-sm" style="flex:1;" onclick="applyQuickProfile('both'); toggleAbout();">1-Click Setup: VDK + NSK</button>
+        <button type="button" class="btn btn-sm" onclick="openOnboardingWizard(); toggleAbout();">Wizard</button>
       </div>
     </div>
 
@@ -1730,6 +1744,7 @@
               <span id="localRedirBadge" class="ping-badge neutral">OFF</span>
             </div>
             <div class="row-sub" id="localRedirStats">Out: 0 | In: 0 | RTT: --</div>
+            <div class="row-sub" id="localRedirCompare" style="color:#67e8f9;font-family:monospace;font-size:9.5px;">Shown: -- | Real VVO: --</div>
           </div>
           <label class="switch">
             <input type="checkbox" id="localRedirSwitch" onchange="saveLocalRedirect()" />
@@ -1739,12 +1754,50 @@
         <div class="row" style="flex-direction:column;align-items:stretch;gap:6px;">
           <textarea id="localRedirTargets" class="text-input" rows="2" style="width:100%;resize:vertical;font-family:var(--mono);font-size:11px;line-height:1.35;" placeholder="5.101.218.31, 5.101.218.35 or 5.101.218.0/24"></textarea>
           <div style="display:flex;gap:6px;align-items:center;">
-            <input id="localRedirPort" type="number" min="1024" max="65535" class="num-input" style="width:74px;" value="27999" title="Local UDP Port" />
+            <input id="localRedirPort" type="number" min="1024" max="65535" class="num-input" style="width:68px;" value="27999" title="Local UDP Port" />
             <select id="localRedirMode" class="text-input" style="flex:1;padding:4px 6px;" onchange="saveLocalRedirect()">
               <option value="probe">Probe (0x01->0x02)</option>
               <option value="echo">Raw Echo</option>
             </select>
+            <button type="button" class="btn btn-sm" style="color:#86efac;border-color:#23542f;" onclick="testLocalRedirect()">⚡ Test</button>
             <button type="button" class="btn btn-sm" onclick="saveLocalRedirect()">Save</button>
+          </div>
+          <div style="display:flex;gap:6px;align-items:center;font-size:10px;color:var(--text-muted);">
+            <span>Target Ping: <b id="lrPingLbl" style="color:var(--text);">1ms</b></span>
+            <input id="localRedirPing" type="range" min="0" max="60" value="0" style="flex:1;" oninput="document.getElementById('lrPingLbl').textContent=(this.value=='0'?'1ms':this.value+'ms')" onchange="saveLocalRedirect()" />
+            <label style="display:flex;align-items:center;gap:3px;cursor:pointer;" title="Realistic Gaussian jitter curve"><input type="checkbox" id="localRedirHuman" onchange="saveLocalRedirect()" />Human</label>
+          </div>
+          <div style="display:flex;gap:6px;align-items:center;">
+            <select id="localRedirGeoCity" class="select-input" style="flex:1;" onchange="saveLocalRedirect()" title="Auto-match all IPs in selected city via offline GeoIP">
+              <option value="">Auto-GeoIP: OFF (Manual IPs)</option>
+              <option value="Vladivostok">Auto-GeoIP: Vladivostok</option>
+              <option value="Novosibirsk">Auto-GeoIP: Novosibirsk</option>
+              <option value="Vladivostok,Novosibirsk">Auto-GeoIP: VDK + NSK</option>
+            </select>
+            <select id="localRedirTimer" class="select-input" style="width:94px;" onchange="saveLocalRedirect()" title="Auto-disable 1ms boost after N minutes">
+              <option value="0">Timer: Off</option>
+              <option value="15">Off 15m</option>
+              <option value="30">Off 30m</option>
+              <option value="60">Off 60m</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <div class="section-title">Per-City Delay &amp; FACEIT CQS Calculator</div>
+      <div class="card" style="gap:7px;">
+        <div class="row" style="gap:5px;">
+          <input id="perCityName" class="text-input" style="flex:1;" placeholder="City (e.g. Novosibirsk, Astana)" />
+          <input id="perCityMs" type="number" min="0" max="3000" value="120" class="num-input" style="width:64px;" />
+          <button type="button" class="btn btn-sm" onclick="applyPerCityDelay()">Set ms</button>
+        </div>
+        <div style="border-top:1px solid #252525;padding-top:6px;">
+          <div class="row-sub" style="margin-bottom:4px;">FACEIT CQS Simulator (Ping / Jitter / Loss%)</div>
+          <div style="display:flex;gap:5px;align-items:center;">
+            <input id="cqsPingIn" type="number" value="40" min="1" max="300" class="num-input" style="width:56px;" oninput="calcFaceitCqs()" />
+            <input id="cqsJitIn" type="number" value="1" min="0" max="50" class="num-input" style="width:50px;" oninput="calcFaceitCqs()" />
+            <input id="cqsLossIn" type="number" value="0" min="0" max="100" class="num-input" style="width:50px;" oninput="calcFaceitCqs()" />
+            <span id="cqsCalcOut" class="ping-badge exempt" style="flex:1;text-align:center;">CQS ~80 (BEST)</span>
           </div>
         </div>
       </div>
@@ -1763,6 +1816,7 @@
         <div class="row" style="gap:6px;">
           <button type="button" class="btn btn-sm" style="flex:1;" onclick="exportConfigBackup()">Export config.json</button>
           <button type="button" class="btn btn-sm" style="flex:1;" onclick="document.getElementById('cfgImportFile').click()">Import Backup</button>
+          <button type="button" id="btnUndoCfg" class="btn btn-sm" onclick="undoConfigBackup()">↩ Undo</button>
           <input id="cfgImportFile" type="file" accept=".json" style="display:none;" onchange="importConfigBackup(this)" />
         </div>
         <button type="button" class="btn btn-sm" onclick="clearGeoipCache()">Clear GeoIP Cache (geoip_cache.json)</button>
@@ -1879,11 +1933,26 @@
         </div>
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:5px;">
           <button type="button" class="btn btn-sm" onclick="toggleConsoleVis()">Hide/Show Console</button>
-          <button type="button" class="btn btn-sm" onclick="testWindowsToast()">Test Toast</button>
+          <button type="button" class="btn btn-sm" onclick="restartWindivert()">🔄 Reload WinDivert</button>
           <a class="btn btn-sm" style="text-decoration:none;" href="/obs?theme=dark" target="_blank" rel="noopener">🎥 OBS Overlay</a>
-          <a class="btn btn-sm" style="text-decoration:none;" href="/api-docs" target="_blank" rel="noopener">🔌 API Docs</a>
+          <a class="btn btn-sm" style="text-decoration:none;" href="/obs-radar" target="_blank" rel="noopener">📡 OBS Radar</a>
+          <button type="button" class="btn btn-sm" style="color:#86efac;border-color:#23542f;" onclick="openSafetyProof()">🛡️ Verify Safety</button>
+          <button type="button" class="btn btn-sm" onclick="generateShareWinCard()">🖼️ Share Win Card</button>
+          <button type="button" class="btn btn-sm" onclick="openLanQrModal()">📱 Phone QR</button>
           <button type="button" class="btn btn-sm" onclick="downloadDiagBundle()">📦 Issue Bundle</button>
+          <a class="btn btn-sm" style="text-decoration:none;" href="/api-docs" target="_blank" rel="noopener">🔌 API Docs</a>
           <button type="button" class="btn btn-sm" onclick="regenerateAuthToken()">🔐 Regen Token</button>
+        </div>
+        <div class="row" style="border-top:1px solid #252525; padding-top:7px; gap:5px;">
+          <select id="soundPackSelect" class="select-input" style="flex:1;" onchange="setSoundPack(this.value)" title="Notification Sound Pack">
+            <option value="chime">🔔 Soft Chime</option>
+            <option value="c4">💣 CS2 C4 Beep</option>
+            <option value="8bit">👾 Retro 8-Bit</option>
+            <option value="sonar">📡 Sonar Ping</option>
+          </select>
+          <label style="display:flex;align-items:center;gap:3px;font-size:10px;color:var(--text-muted);cursor:pointer;" title="Web Speech API TTS Voice Announcer"><input type="checkbox" id="ttsSwitch" onchange="toggleTtsAnnouncer(this.checked)" />🗣️ TTS</label>
+          <button type="button" class="btn btn-sm" onclick="document.getElementById('bgWallFile').click()" title="Upload Custom Glassmorphism Wallpaper">🖼️ BG</button>
+          <input id="bgWallFile" type="file" accept="image/*" style="display:none;" onchange="uploadCustomWallpaper(this)" />
         </div>
         <div class="row" style="border-top:1px solid #252525; padding-top:7px; gap:6px;">
           <span class="row-sub" style="flex:1;">UI Polling Rate</span>
@@ -1896,6 +1965,23 @@
           <button type="button" class="btn btn-sm" onclick="openCmdPalette()">Ctrl+K</button>
         </div>
         <div class="row-sub" style="font-family:monospace; font-size:9px; color:#777;">CLI: python pc_ctl.py panic | on --delay 1000 | status</div>
+      </div>
+
+      <div class="section-title">Discord / Telegram Alerts (Optional, OFF by default)</div>
+      <div class="card" style="gap:6px;">
+        <div class="row">
+          <span class="row-sub">Notify on SYNC: READY</span>
+          <label class="switch"><input type="checkbox" id="whEnabledSwitch" onchange="saveWebhookCfg()" /><span class="slider"></span></label>
+        </div>
+        <input id="whDiscordUrl" class="text-input" placeholder="Discord Webhook URL (https://discord.com/api/webhooks/...)" />
+        <div class="row" style="gap:5px;">
+          <input id="whTgToken" class="text-input" style="flex:1;" placeholder="Telegram Bot Token" />
+          <input id="whTgChat" class="text-input" style="width:92px;" placeholder="Chat ID" />
+        </div>
+        <div class="row" style="gap:5px;">
+          <button type="button" class="btn btn-sm" style="flex:1;" onclick="saveWebhookCfg()">Save Alerts</button>
+          <button type="button" class="btn btn-sm" onclick="testWebhookCfg()">Send Test</button>
+        </div>
       </div>
     </div>
 
@@ -1920,17 +2006,24 @@
         </div>
       </div>
 
+      <div class="section-title">Session Ping History &amp; Prime-Time Health</div>
+      <div class="card" style="gap:6px;">
+        <canvas id="pingHistoryCanvas" width="330" height="58" style="width:100%;height:58px;background:#0e1016;border:1px solid #242834;border-radius:4px;"></canvas>
+        <div id="exitlagRecLine" class="row-sub" style="font-family:monospace;font-size:9.5px;color:#93c5fd;">ExitLag Rec: analyzing...</div>
+        <div id="jpLeaderboardLine" class="row-sub" style="font-family:monospace;font-size:9.5px;">JP Benchmark: Hokkaido ~18ms | Tokyo ~28ms | Osaka ~36ms | Fukuoka ~34ms</div>
+      </div>
+
       <div class="section-title">Diagnostics &amp; ISP Tools</div>
       <div class="card" style="gap:7px;">
         <div id="ispDetectLine" class="row-sub" style="font-family:monospace;">ISP: detecting...</div>
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:5px;">
           <button type="button" class="btn btn-sm" onclick="runDiagTool('dns')">🌐 DNS Race</button>
-          <button type="button" class="btn btn-sm" onclick="runDiagTool('mtu')">🔬 MTU 1472</button>
+          <button type="button" class="btn btn-sm" onclick="runMtuDiscover()">📐 Auto Path MTU</button>
+          <button type="button" class="btn btn-sm" onclick="runUdpBurstTest()">🔥 50-pkt UDP Burst</button>
           <button type="button" class="btn btn-sm" onclick="runDiagTool('bufferbloat')">⚡ Bufferbloat</button>
           <button type="button" class="btn btn-sm" onclick="runDiagTool('ping-race')">🆚 6-Region Race</button>
           <button type="button" class="btn btn-sm" onclick="runDiagTool('flush-dns')">🧹 Flush DNS</button>
-          <button type="button" class="btn btn-sm" onclick="runDiagTool('route-table')">🔀 Default Routes</button>
-          <button type="button" class="btn btn-sm" onclick="showLiveSockets()">🔍 AC Sockets</button>
+          <button type="button" class="btn btn-sm" onclick="learnCurrentWhitelist()">🔒 Lock Green IPs</button>
           <button type="button" class="btn btn-sm" style="color:#86efac; border-color:#23542f;" onclick="runFullAudit()">🧪 Full Audit</button>
         </div>
         <div id="diagOutput" style="display:none; background:#11131a; border:1px solid #262b38; border-radius:5px; padding:7px 8px; font-family:monospace; font-size:10px; color:#d1d5db; line-height:1.5;"></div>
@@ -1990,8 +2083,19 @@
         <button type="button" id="btnDoctor" class="mini-btn" style="color:#4ade80; border-color:#23542f;" title="Run 1-click Network Doctor self-check" onclick="runNetworkDoctor()">Doctor</button>
         <button type="button" id="btnCopyDebug" class="mini-btn" title="Copy diagnostic report for bug reports" onclick="copyDebugInfo()">Debug</button>
       </div>
-      <a id="footerRepo" href="https://github.com/zloybik/Only-Vladivostok-Server-Faceit-V2" target="_blank" rel="noopener">v2.1.0-beta | GitHub</a>
+      <a id="footerRepo" href="https://github.com/zloybik/Only-Vladivostok-Server-Faceit-V2" target="_blank" rel="noopener">v2.2.0-beta | GitHub</a>
       <span id="footerUptime" style="color:#666;"></span>
+    </div>
+  </div>
+
+  <!-- Info / Safety Proof / QR / Onboarding Modal -->
+  <div id="pfGenericModal" class="cmdk-modal" onclick="if(event.target===this) this.classList.remove('open')">
+    <div class="cmdk-box" style="max-width:440px;padding:14px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+        <b id="pfModalTitle" style="color:#fff;font-size:12px;">PATHFINDER</b>
+        <button type="button" class="mini-btn" onclick="document.getElementById('pfGenericModal').classList.remove('open')">×</button>
+      </div>
+      <div id="pfModalBody" style="font-family:monospace;font-size:10.5px;color:#d1d5db;line-height:1.5;max-height:65vh;overflow-y:auto;"></div>
     </div>
   </div>
 
@@ -2021,11 +2125,15 @@
         <button type="button" id="fmBtnNsk" class="map-ctrl-btn" onclick="switchFullMapView('nsk')">NSK (.199)</button>
         <button type="button" id="fmBtnCustom" class="map-ctrl-btn" title="Trace any custom IP or domain on the map" onclick="promptCustomIpTrace()">Custom IP</button>
         <button type="button" id="fmBtnBaseline" class="map-ctrl-btn" title="Save current route to compare Before vs After ExitLag/VPN" onclick="toggleRouteBaseline()">Save Baseline</button>
+        <button type="button" id="fmBtnSlots" class="map-ctrl-btn" title="Save up to 3 routes (ISP / ExitLag / GearUP) to compare on map" onclick="saveRouteCompareSlot()">3-Slot</button>
+        <button type="button" class="map-ctrl-btn" title="Auto-zoom to fit full route" onclick="zoomToFitRoute()">Fit</button>
+        <button type="button" class="map-ctrl-btn" title="Export route as Google Earth KML" onclick="exportRouteKml()">KML</button>
         <span id="fmLiveFilters" style="display:none; align-items:center; gap:4px;">
           <button type="button" id="fmFltBan" class="map-ctrl-btn active" onclick="toggleLiveFilter('ban')">BAN</button>
           <button type="button" id="fmFltAllow" class="map-ctrl-btn active" onclick="toggleLiveFilter('allow')">ALLOW</button>
           <button type="button" id="fmFltPass" class="map-ctrl-btn active" onclick="toggleLiveFilter('pass')">PASS</button>
           <button type="button" class="map-ctrl-btn" onclick="replayLiveWave()">▶ Replay</button>
+          <button type="button" class="map-ctrl-btn" title="Fast-forward session wave time-lapse" onclick="runWaveTimeLapse()">⏩ Lapse</button>
         </span>
         <select id="fmMapStyle" class="map-ctrl-btn" style="padding:3px 6px;" title="Map tile style" onchange="setMapStyle(this.value)">
           <option value="dark">Dark</option>
@@ -2033,7 +2141,10 @@
           <option value="topo">Topo</option>
           <option value="grid">Offline Grid</option>
         </select>
-        <button type="button" id="fmBtnCables" class="map-ctrl-btn active" title="Toggle individual Northeast Asia cables" onclick="toggleCablesPopover()">Cables ▾</button>
+        <button type="button" id="fmBtnGlobe" class="map-ctrl-btn" title="Toggle interactive 3D Canvas Globe" onclick="toggleGlobe3D()">🌐 3D</button>
+        <button type="button" id="fmBtnSweep" class="map-ctrl-btn" title="Toggle Cyberpunk Radar Sweep" onclick="toggleRadarSweep()">📡 Sweep</button>
+        <button type="button" id="fmBtnIxps" class="map-ctrl-btn active" title="Toggle major IXPs (JPIX/BBIX/KINX/HKIX/MSK-IX/DE-CIX)" onclick="toggleIxpLayer()">IXPs</button>
+        <button type="button" id="fmBtnCables" class="map-ctrl-btn active" title="Toggle individual fiber cables" onclick="toggleCablesPopover()">Cables ▾</button>
         <button type="button" class="map-ctrl-btn" title="Focus camera on Northeast Asia (JP/KR/CN/TW/MN/VVO)" onclick="focusNortheastAsia()">Focus Asia</button>
         <button type="button" id="fmBtnDayNight" class="map-ctrl-btn" title="Toggle real-time Day/Night terminator" onclick="toggleDayNight()">🌗</button>
         <button type="button" id="fmBtnRings" class="map-ctrl-btn" title="Toggle 25ms/50ms/100ms fiber latency rings" onclick="togglePingRings()">Rings</button>
@@ -2050,6 +2161,7 @@
     </div>
     <div class="map-modal-stage" id="fullMapStage">
       <canvas id="fullMapCanvas"></canvas>
+      <canvas id="globe3dCanvas" style="display:none;position:absolute;inset:0;width:100%;height:100%;z-index:18;cursor:grab;background:radial-gradient(circle at 50% 50%, #0d1526 0%, #05070c 75%);"></canvas>
       <div id="mapFxRadar" class="map-fx-radar"></div>
       <div id="mapFxDot0" class="map-fx-dot"></div>
       <div id="mapFxDot1" class="map-fx-dot"></div>
@@ -2742,8 +2854,52 @@
       }
       const lrSt = document.getElementById("localRedirStats");
       if (lrSt) {
-        lrSt.textContent = `Out: ${lr.redirected_out || 0} | In: ${lr.injected_in || 0} | Probes: ${lr.probe_replies || 0} | RTT: ${lr.last_rtt_ms != null ? lr.last_rtt_ms + "ms" : "--"}`;
+        const tmTxt = lr.auto_disable_rem_sec > 0 ? ` | Off in ${Math.ceil(lr.auto_disable_rem_sec / 60)}m` : "";
+        lrSt.textContent = `Out: ${lr.redirected_out || 0} | In: ${lr.injected_in || 0} | Probes: ${lr.probe_replies || 0} | RTT: ${lr.last_rtt_ms != null ? lr.last_rtt_ms + "ms" : "--"}${tmTxt}`;
       }
+      const lrCmp = document.getElementById("localRedirCompare");
+      if (lrCmp) {
+        const shown = lr.enabled ? (lr.target_ping_ms > 0 ? `${lr.target_ping_ms}ms` : "1ms") : "OFF";
+        const real = lr.real_vvo_ping_ms != null ? `${lr.real_vvo_ping_ms}ms` : "--";
+        lrCmp.textContent = `Shown: ${shown} | Real VVO: ${real}`;
+      }
+      const lrPing = document.getElementById("localRedirPing");
+      if (lrPing && document.activeElement !== lrPing) {
+        lrPing.value = String(lr.target_ping_ms || 0);
+        const lbl = document.getElementById("lrPingLbl");
+        if (lbl) lbl.textContent = (lr.target_ping_ms > 0 ? lr.target_ping_ms + "ms" : "1ms");
+      }
+      const lrHum = document.getElementById("localRedirHuman");
+      if (lrHum) lrHum.checked = !!lr.humanize_curve;
+      const lrGeo = document.getElementById("localRedirGeoCity");
+      if (lrGeo && document.activeElement !== lrGeo) lrGeo.value = (lr.auto_geoip_cities || []).join(",");
+      const lrTm = document.getElementById("localRedirTimer");
+      if (lrTm && document.activeElement !== lrTm) lrTm.value = String(lr.auto_disable_min || 0);
+
+      // VPN badge (#25), ExitLag rec (#32), Undo count (#46), Uptime (#41), Webhook (#5), Ping Chart (#6)
+      const vpnB = document.getElementById("vpnBadge");
+      if (vpnB) {
+        const vpns = st.active_vpns || [];
+        vpnB.style.display = vpns.length ? "inline" : "none";
+        vpnB.textContent = vpns.length ? ` • ${vpns.join("+")}` : "";
+      }
+      const elRec = document.getElementById("exitlagRecLine");
+      if (elRec && st.exitlag_rec) {
+        elRec.textContent = `ExitLag Rec: ${st.exitlag_rec.node} — ${st.exitlag_rec.reason}`;
+      }
+      const uBtn = document.getElementById("btnUndoCfg");
+      if (uBtn) uBtn.textContent = `↩ Undo (${st.config_undo_count || 0})`;
+      const fUp = document.getElementById("footerUptime");
+      if (fUp) {
+        const upM = Math.floor((st.uptime_sec || 0) / 60);
+        fUp.textContent = `${upM}m | Blocked ${(st.packets_dropped || 0).toLocaleString()}`;
+      }
+      const wh = st.webhook || {};
+      const whSw = document.getElementById("whEnabledSwitch");
+      if (whSw) whSw.checked = !!wh.enabled;
+      const whD = document.getElementById("whDiscordUrl");
+      if (whD && document.activeElement !== whD && wh.discord_url) whD.value = wh.discord_url;
+      drawPingHistoryChart((st.vvo_probe || {}).history || []);
       const pTimer = document.getElementById("panicTimerNote");
       if (pTimer) {
         const rem = Number(st.panic_resume_in_sec || 0);
@@ -2928,11 +3084,103 @@
       }).join("");
     }
 
-    const UI_THEMES = ["dark", "faceit", "cyan", "sakura"];
+    const UI_THEMES = ["dark", "faceit", "cyan", "sakura", "light", "cyber", "matrix"];
     function applyUiTheme(theme) {
       const t = UI_THEMES.includes(theme) ? theme : "dark";
       document.body.dataset.theme = t;
+      document.body.classList.remove("theme-light", "theme-cyber", "theme-matrix");
+      if (t === "light" || t === "cyber" || t === "matrix") document.body.classList.add("theme-" + t);
       localStorage.setItem("pf_ui_theme", t);
+    }
+    function toggleWidgetMode() {
+      const on = document.body.classList.toggle("widget-mode");
+      document.getElementById("btnWidgetMode")?.classList.toggle("active", on);
+      showToast(on ? "Desktop Widget Mode (320px)" : "Standard Width");
+    }
+    function uploadCustomWallpaper(inp) {
+      const f = inp.files && inp.files[0];
+      if (!f) {
+        document.body.style.backgroundImage = "";
+        document.body.classList.remove("has-wallpaper");
+        localStorage.removeItem("pf_wallpaper");
+        return;
+      }
+      const r = new FileReader();
+      r.onload = () => {
+        try {
+          localStorage.setItem("pf_wallpaper", String(r.result));
+          document.body.style.backgroundImage = `url(${r.result})`;
+          document.body.classList.add("has-wallpaper");
+          showToast("Custom Glassmorphism Wallpaper applied!");
+        } catch (e) { showToast("Image too large for localStorage"); }
+      };
+      r.readAsDataURL(f);
+    }
+    (() => {
+      const savedBg = localStorage.getItem("pf_wallpaper");
+      if (savedBg) {
+        document.body.style.backgroundImage = `url(${savedBg})`;
+        document.body.classList.add("has-wallpaper");
+      }
+    })();
+    function setSoundPack(pack) {
+      localStorage.setItem("pf_sound_pack", pack);
+      playPackTone(pack);
+      showToast(`Sound Pack: ${pack.toUpperCase()}`);
+    }
+    function playPackTone(pack) {
+      try {
+        const ac = new (window.AudioContext || window.webkitAudioContext)();
+        const p = pack || localStorage.getItem("pf_sound_pack") || "chime";
+        const notes = p === "c4" ? [[1800, 0.08], [1800, 0.08]] : p === "8bit" ? [[523, 0.07], [659, 0.07], [784, 0.1]] : p === "sonar" ? [[1100, 0.25]] : [[660, 0.12], [880, 0.16]];
+        let t = ac.currentTime;
+        notes.forEach(([freq, dur]) => {
+          const o = ac.createOscillator(), g = ac.createGain();
+          o.type = p === "8bit" ? "square" : "sine";
+          o.frequency.setValueAtTime(freq, t);
+          g.gain.setValueAtTime(0.08, t);
+          g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+          o.connect(g); g.connect(ac.destination);
+          o.start(t); o.stop(t + dur);
+          t += dur + 0.05;
+        });
+      } catch (e) {}
+    }
+    function toggleTtsAnnouncer(on) {
+      localStorage.setItem("pf_tts_on", on ? "1" : "0");
+      if (on && "speechSynthesis" in window) {
+        const u = new SpeechSynthesisUtterance(currentLang === "ja" ? "PATHFINDER 音声通知が有効です" : "PATHFINDER voice announcer enabled");
+        u.lang = currentLang === "ja" ? "ja-JP" : "en-US";
+        window.speechSynthesis.speak(u);
+      }
+    }
+    function drawPingHistoryChart(hist) {
+      const cv = document.getElementById("pingHistoryCanvas");
+      if (!cv) return;
+      const ctx = cv.getContext("2d");
+      const W = cv.width, H = cv.height;
+      ctx.clearRect(0, 0, W, H);
+      if (!hist || !hist.length) {
+        ctx.fillStyle = "#6b7280"; ctx.font = "10px monospace";
+        ctx.fillText("Collecting VVO / NSK ping history...", 10, 32);
+        return;
+      }
+      const pts = hist.slice(-40);
+      const maxP = Math.max(80, ...pts.map(x => Math.max(x.ping_ms || 0, x.nsk_ping_ms || 0)));
+      const drawLine = (key, col) => {
+        ctx.beginPath(); let started = false;
+        pts.forEach((p, i) => {
+          const v = p[key]; if (v == null) return;
+          const x = (i / Math.max(1, pts.length - 1)) * (W - 12) + 6;
+          const y = H - 8 - (Math.min(maxP, v) / maxP) * (H - 18);
+          if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+        });
+        ctx.strokeStyle = col; ctx.lineWidth = 1.6; ctx.stroke();
+      };
+      drawLine("ping_ms", "#4ade80");
+      drawLine("nsk_ping_ms", "#60a5fa");
+      ctx.fillStyle = "#9ca3af"; ctx.font = "9px monospace";
+      ctx.fillText(`VVO (green) / NSK (blue)  max:${Math.round(maxP)}ms`, 6, 10);
     }
     function cycleUiTheme() {
       const cur = document.body.dataset.theme || "dark";
@@ -3302,9 +3550,253 @@
       { name: "Guam CLS", lon: 144.79, lat: 13.44 }
     ];
 
+    const MAJOR_IXPS = [
+      { name: "JPIX / BBIX (Tokyo)", lon: 139.76, lat: 35.68, info: "Japan Internet Exchange & BBIX Tokyo — primary JP peering hub" },
+      { name: "KINX (Seoul)", lon: 126.98, lat: 37.56, info: "Korea Internet Neutral Exchange — main KR peering hub" },
+      { name: "HKIX (Hong Kong)", lon: 114.21, lat: 22.42, info: "Hong Kong Internet Exchange — Asia-Pacific transit hub" },
+      { name: "Equinix SG", lon: 103.82, lat: 1.35, info: "Singapore IX — Southeast Asia FACEIT hub" },
+      { name: "MSK-IX (Moscow)", lon: 37.62, lat: 55.76, info: "Moscow Internet Exchange — largest RU peering exchange" },
+      { name: "DE-CIX (Frankfurt)", lon: 8.68, lat: 50.11, info: "Frankfurt IX — largest European traffic exchange" },
+      { name: "Netnod (Stockholm)", lon: 18.07, lat: 59.33, info: "Stockholm IX — Nordic/Baltic gateway to Russia" }
+    ];
+
     window._showDayNight = false;
     window._showPingRings = false;
+    window._showIxps = true;
+    window._showRadarSweep = false;
+    window._radarSweepAngle = 0;
+    window._pulseCableId = null;
+    window._pulseCableStart = 0;
+    window._routeSlots = []; // up to 3 saved comparison routes (ISP / ExitLag / GearUP)
+    window._globe3dOn = false;
+    window._globeRot = { lon: -130, lat: 36, dragging: false, lx: 0, ly: 0 };
     window._selectedCableInfo = "";
+
+    function toggleIxpLayer() {
+      window._showIxps = !window._showIxps;
+      document.getElementById("fmBtnIxps")?.classList.toggle("active", window._showIxps);
+      scheduleMapRedraw();
+    }
+
+    function toggleRadarSweep() {
+      window._showRadarSweep = !window._showRadarSweep;
+      document.getElementById("fmBtnSweep")?.classList.toggle("active", window._showRadarSweep);
+      scheduleMapRedraw();
+    }
+
+    function setCableGroup(grp) {
+      SUBSEA_CABLES.forEach(c => { window._enabledCables[c.id] = (c.group === grp); });
+      renderCablesPopover();
+      saveCablesMask();
+    }
+
+    function pulseLightOnCable(id) {
+      const cab = SUBSEA_CABLES.find(c => c.id === id);
+      if (!cab) return;
+      let km = 0;
+      for (let i = 1; i < cab.coords.length; i++) {
+        km += haversineKm(cab.coords[i - 1][1], cab.coords[i - 1][0], cab.coords[i][1], cab.coords[i][0]);
+      }
+      const rttMin = Math.max(1, Math.round((km / 200) * 2));
+      window._pulseCableId = id;
+      window._pulseCableStart = performance.now();
+      window._selectedCableInfo = `⚡ Light-speed simulation: ${cab.name} | ${Math.round(km).toLocaleString()} km | Theoretical min fiber RTT: ~${rttMin}ms`;
+      renderCablesPopover();
+      showToast(`⚡ ${cab.name}: ~${rttMin}ms fiber min (${Math.round(km)}km)`);
+      const step = () => {
+        scheduleMapRedraw();
+        if (performance.now() - window._pulseCableStart < 4500) requestAnimationFrame(step);
+        else { window._pulseCableId = null; scheduleMapRedraw(); }
+      };
+      requestAnimationFrame(step);
+    }
+
+    function zoomToFitRoute() {
+      const vp = (window._lastStatus || {}).vvo_probe || {};
+      const tr = (vp.traces || {})[window._activeTraceView] || {};
+      const hops = (tr.hops || []).filter(h => h.lat != null && h.lon != null);
+      if (hops.length < 2) { showToast("Run a Trace first to Fit Route"); return; }
+      let minLo = 180, maxLo = -180, minLa = 90, maxLa = -90;
+      hops.forEach(h => { minLo = Math.min(minLo, h.lon); maxLo = Math.max(maxLo, h.lon); minLa = Math.min(minLa, h.lat); maxLa = Math.max(maxLa, h.lat); });
+      const midLo = (minLo + maxLo) / 2, midLa = (minLa + maxLa) / 2;
+      const span = Math.max(15, maxLo - minLo, (maxLa - minLa) * 1.6);
+      const scale = Math.max(1.2, Math.min(5.0, 240 / span));
+      const canvas = document.getElementById("fullMapCanvas");
+      const w = (canvas && canvas._cssW) || 1000, h = (canvas && canvas._cssH) || 600;
+      const geom = getMapViewport(w, h, null, false);
+      const [nx, ny] = lonLatToNorm(midLo, midLa);
+      const bx = geom.defaultOx + nx * geom.baseWorld, by = geom.defaultOy + ny * geom.baseWorld;
+      const c = window._fullMapCam;
+      const [ntx, nty] = clampFullCam(w / 2 - bx * scale, h / 2 - by * scale, scale);
+      c.scale = scale; c.tx = ntx; c.ty = nty; c.targetScale = scale; c.targetTx = ntx; c.targetTy = nty;
+      scheduleMapRedraw();
+      showToast(`Fitted route (${hops.length} hops)`);
+    }
+
+    function saveRouteCompareSlot() {
+      const vp = (window._lastStatus || {}).vvo_probe || {};
+      const tr = (vp.traces || {})[window._activeTraceView] || {};
+      const hops = (tr.hops || []).filter(h => h.lat != null && h.lon != null);
+      if (hops.length < 2) { showToast("Run a Trace first"); return; }
+      const labels = ["ISP Direct", "ExitLag", "GearUP"];
+      const colors = ["#f87171", "#4ade80", "#facc15"];
+      if (window._routeSlots.length >= 3) {
+        window._routeSlots = [];
+        document.getElementById("fmBtnSlots")?.classList.remove("active");
+        showToast("Cleared 3-Route comparison slots");
+        scheduleMapRedraw();
+        return;
+      }
+      const idx = window._routeSlots.length;
+      window._routeSlots.push({
+        label: labels[idx],
+        color: colors[idx],
+        hops: hops.map(h => ({ lon: h.lon, lat: h.lat, rtt: h.rtt_ms })),
+      });
+      document.getElementById("fmBtnSlots")?.classList.add("active");
+      showToast(`Saved slot #${idx + 1}: ${labels[idx]} (${hops.length} hops)`);
+      scheduleMapRedraw();
+    }
+
+    function exportRouteKml() {
+      const vp = (window._lastStatus || {}).vvo_probe || {};
+      const tr = (vp.traces || {})[window._activeTraceView] || {};
+      const hops = (tr.hops || []).filter(h => h.lat != null && h.lon != null);
+      if (hops.length < 2) { showToast("Run a Trace first to export KML"); return; }
+      const coordsStr = hops.map(h => `${h.lon},${h.lat},0`).join(" ");
+      const kml = `<?xml version="1.0" encoding="UTF-8"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>PATHFINDER Route (${tr.ip || "VVO"})</name><Placemark><name>${tr.summary || "Trace"}</name><LineString><tessellate>1</tessellate><coordinates>${coordsStr}</coordinates></LineString></Placemark></Document></kml>`;
+      const blob = new Blob([kml], { type: "application/vnd.google-earth.kml+xml" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = `pathfinder-route-${window._activeTraceView}.kml`;
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast("Exported Google Earth .KML!");
+    }
+
+    function runWaveTimeLapse() {
+      const peers = ((window._lastStatus || {}).telemetry_peers || []).slice();
+      if (!peers.length) { showToast("No live AC waves recorded yet"); return; }
+      let step = 1;
+      showToast(`⏩ Time-Lapse: ${peers.length} nodes`);
+      const tick = () => {
+        window._liveReplayLimit = step;
+        scheduleMapRedraw();
+        step += 2;
+        if (step <= peers.length + 2) setTimeout(tick, 90);
+        else { window._liveReplayLimit = null; scheduleMapRedraw(); }
+      };
+      tick();
+    }
+
+    function localClockForLon(lon) {
+      const offH = Math.round((Number(lon) || 0) / 15);
+      const d = new Date(Date.now() + offH * 3600000);
+      return `${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")} UTC${offH >= 0 ? "+" + offH : offH}`;
+    }
+
+    function toggleGlobe3D() {
+      window._globe3dOn = !window._globe3dOn;
+      document.getElementById("fmBtnGlobe")?.classList.toggle("active", window._globe3dOn);
+      const cv = document.getElementById("globe3dCanvas");
+      if (!cv) return;
+      cv.style.display = window._globe3dOn ? "block" : "none";
+      if (window._globe3dOn) {
+        if (!cv._wired) {
+          cv._wired = true;
+          cv.addEventListener("mousedown", e => { window._globeRot.dragging = true; window._globeRot.lx = e.clientX; window._globeRot.ly = e.clientY; cv.style.cursor = "grabbing"; });
+          window.addEventListener("mouseup", () => { window._globeRot.dragging = false; cv.style.cursor = "grab"; });
+          window.addEventListener("mousemove", e => {
+            if (!window._globeRot.dragging || !window._globe3dOn) return;
+            window._globeRot.lon -= (e.clientX - window._globeRot.lx) * 0.45;
+            window._globeRot.lat = Math.max(-70, Math.min(70, window._globeRot.lat + (e.clientY - window._globeRot.ly) * 0.35));
+            window._globeRot.lx = e.clientX; window._globeRot.ly = e.clientY;
+            drawGlobe3D();
+          });
+        }
+        drawGlobe3D();
+        showToast("🌐 3D Globe Mode ON (Drag to rotate)");
+      }
+    }
+
+    function drawGlobe3D() {
+      const cv = document.getElementById("globe3dCanvas");
+      if (!cv || !window._globe3dOn) return;
+      const rect = cv.getBoundingClientRect();
+      const W = Math.max(300, Math.floor(rect.width)), H = Math.max(240, Math.floor(rect.height));
+      if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+      const ctx = cv.getContext("2d");
+      ctx.clearRect(0, 0, W, H);
+      const cx = W / 2, cy = H / 2, R = Math.min(W, H) * 0.42;
+      const rLon = window._globeRot.lon * Math.PI / 180;
+      const rLat = window._globeRot.lat * Math.PI / 180;
+      const proj = (lon, lat) => {
+        const la = lat * Math.PI / 180, lo = lon * Math.PI / 180 - rLon;
+        const x = Math.cos(la) * Math.sin(lo);
+        const y = Math.cos(rLat) * Math.sin(la) - Math.sin(rLat) * Math.cos(la) * Math.cos(lo);
+        const z = Math.sin(rLat) * Math.sin(la) + Math.cos(rLat) * Math.cos(la) * Math.cos(lo);
+        return { x: cx + x * R, y: cy - y * R, z };
+      };
+      // Sphere body
+      const grad = ctx.createRadialGradient(cx - R * 0.3, cy - R * 0.3, R * 0.1, cx, cy, R);
+      grad.addColorStop(0, "#16243d"); grad.addColorStop(1, "#070b14");
+      ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.fillStyle = grad; ctx.fill();
+      ctx.strokeStyle = "rgba(56,189,248,0.45)"; ctx.lineWidth = 1.5; ctx.stroke();
+      // Graticule
+      ctx.strokeStyle = "rgba(148,163,184,0.14)"; ctx.lineWidth = 0.8;
+      for (let lat = -60; lat <= 60; lat += 30) {
+        ctx.beginPath(); let first = true;
+        for (let lon = -180; lon <= 180; lon += 6) {
+          const p = proj(lon, lat);
+          if (p.z > 0) { if (first) { ctx.moveTo(p.x, p.y); first = false; } else ctx.lineTo(p.x, p.y); } else first = true;
+        }
+        ctx.stroke();
+      }
+      for (let lon = -180; lon < 180; lon += 30) {
+        ctx.beginPath(); let first = true;
+        for (let lat = -84; lat <= 84; lat += 6) {
+          const p = proj(lon, lat);
+          if (p.z > 0) { if (first) { ctx.moveTo(p.x, p.y); first = false; } else ctx.lineTo(p.x, p.y); } else first = true;
+        }
+        ctx.stroke();
+      }
+      // Fiber cables
+      for (const cab of SUBSEA_CABLES) {
+        if (window._enabledCables[cab.id] === false) continue;
+        ctx.beginPath(); let first = true;
+        for (const [lo, la] of cab.coords) {
+          const p = proj(lo, la);
+          if (p.z > 0) { if (first) { ctx.moveTo(p.x, p.y); first = false; } else ctx.lineTo(p.x, p.y); } else first = true;
+        }
+        ctx.strokeStyle = cab.kind === "land" ? "rgba(167,139,250,0.75)" : "rgba(34,211,238,0.78)";
+        ctx.lineWidth = 1.6; ctx.stroke();
+      }
+      // Live FACEIT peers + VVO highlight
+      const peers = ((window._lastStatus || {}).telemetry_peers || []).filter(p => p.lat != null && p.lon != null);
+      for (const pr of peers) {
+        const p = proj(pr.lon, pr.lat);
+        if (p.z <= 0) continue;
+        ctx.beginPath(); ctx.arc(p.x, p.y, pr.verdict === "pass" ? 5 : 3.2, 0, Math.PI * 2);
+        ctx.fillStyle = pr.verdict === "pass" ? "#4ade80" : "#f87171"; ctx.fill();
+      }
+      // IXPs
+      if (window._showIxps) {
+        for (const ix of MAJOR_IXPS) {
+          const p = proj(ix.lon, ix.lat);
+          if (p.z <= 0) continue;
+          ctx.fillStyle = "#facc15"; ctx.fillRect(p.x - 2.5, p.y - 2.5, 5, 5);
+          ctx.font = "9px monospace"; ctx.fillText(ix.name.split(" ")[0], p.x + 5, p.y + 3);
+        }
+      }
+      // VVO marker
+      const vvo = proj(131.89, 43.12);
+      if (vvo.z > 0) {
+        ctx.beginPath(); ctx.arc(vvo.x, vvo.y, 6, 0, Math.PI * 2); ctx.fillStyle = "#22c55e"; ctx.fill();
+        ctx.fillStyle = "#bbf7d0"; ctx.font = "bold 11px monospace"; ctx.fillText("Vladivostok", vvo.x + 8, vvo.y + 4);
+      }
+      ctx.fillStyle = "rgba(148,163,184,0.85)"; ctx.font = "11px monospace";
+      ctx.fillText("PATHFINDER 3D GLOBE  •  DRAG TO ROTATE  •  CLICK 🌐 3D TO RETURN TO 2D", 16, H - 14);
+    }
 
     function toggleDayNight() {
       window._showDayNight = !window._showDayNight;
@@ -3407,16 +3899,21 @@
           lastGroup = c.group;
           hdr = `<div class="cable-group-hdr">${c.group}</div>`;
         }
-        return hdr + `<label class="cable-opt"><input type="checkbox" ${on ? "checked" : ""} onchange="toggleSingleCable('${c.id}', this.checked)" /><span style="color:${dot};">●</span><span style="flex:1;">${c.name}</span><button type="button" class="mini-btn" style="padding:0 4px;" onclick="event.preventDefault(); showCableInfo('${c.id}')">i</button></label>`;
+        return hdr + `<label class="cable-opt"><input type="checkbox" ${on ? "checked" : ""} onchange="toggleSingleCable('${c.id}', this.checked)" /><span style="color:${dot};">●</span><span style="flex:1;">${c.name}</span><button type="button" class="mini-btn" style="padding:0 4px;" title="Simulate light-speed fiber RTT" onclick="event.preventDefault(); pulseLightOnCable('${c.id}')">⚡</button><button type="button" class="mini-btn" style="padding:0 4px;" onclick="event.preventDefault(); showCableInfo('${c.id}')">i</button></label>`;
       }).join("");
       pop.innerHTML =
-        `<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; border-bottom:1px solid #242836; padding-bottom:5px;">` +
+        `<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:5px; border-bottom:1px solid #242836; padding-bottom:5px;">` +
         `<b style="color:#67e8f9;">Fiber Cables (${SUBSEA_CABLES.length})</b>` +
         `<div style="display:flex; gap:4px;">` +
         `<button type="button" class="mini-btn" onclick="setAllCables(true)">All ON</button>` +
         `<button type="button" class="mini-btn" onclick="setAllCables(false)">All OFF</button>` +
         `<button type="button" class="mini-btn" onclick="toggleCablesPopover(false)">×</button>` +
         `</div></div>` +
+        `<div style="display:flex; gap:4px; margin-bottom:6px;">` +
+        `<button type="button" class="mini-btn" onclick="setCableGroup('Japan, Korea & Far East')">JP/KR</button>` +
+        `<button type="button" class="mini-btn" onclick="setCableGroup('China, Taiwan & SEA')">SEA</button>` +
+        `<button type="button" class="mini-btn" onclick="setCableGroup('Russia & Trans-Eurasian')">Trans-RU</button>` +
+        `</div>` +
         rows +
         (window._selectedCableInfo
           ? `<div style="margin-top:6px; padding:5px 7px; background:#141824; border-left:2px solid #22d3ee; color:#bae6fd; font-size:9.5px; line-height:1.4;">${window._selectedCableInfo}</div>`
@@ -3598,6 +4095,73 @@
           ctx.font = "bold 9px monospace";
           ctx.fillText(cab.name, mid[0] + 5, mid[1] - 4);
         }
+        ctx.restore();
+      }
+      // Speed-of-light cable pulse (#18)
+      if (window._pulseCableId) {
+        const pc = SUBSEA_CABLES.find(c => c.id === window._pulseCableId);
+        if (pc && pc.coords.length >= 2) {
+          const pts = pc.coords.map(([lo, la]) => toScreen(lo, la));
+          const t = ((performance.now() - window._pulseCableStart) % 1500) / 1500;
+          const idx = Math.min(pts.length - 2, Math.floor(t * (pts.length - 1)));
+          const f = (t * (pts.length - 1)) - idx;
+          const px = pts[idx][0] + (pts[idx + 1][0] - pts[idx][0]) * f;
+          const py = pts[idx][1] + (pts[idx + 1][1] - pts[idx][1]) * f;
+          ctx.save();
+          ctx.beginPath(); ctx.arc(px, py, 7, 0, Math.PI * 2);
+          ctx.fillStyle = "rgba(250, 204, 21, 0.35)"; ctx.fill();
+          ctx.beginPath(); ctx.arc(px, py, 3.5, 0, Math.PI * 2);
+          ctx.fillStyle = "#fef08a"; ctx.fill();
+          ctx.restore();
+        }
+      }
+      // Major IXPs (#17)
+      if (window._showIxps) {
+        ctx.save();
+        for (const ix of MAJOR_IXPS) {
+          const [ixx, ixy] = toScreen(ix.lon, ix.lat);
+          if (ixx < 0 || ixx > W || ixy < topBar || ixy > topBar + viewH) continue;
+          ctx.fillStyle = "#facc15";
+          ctx.beginPath();
+          ctx.moveTo(ixx, ixy - 4); ctx.lineTo(ixx + 4, ixy); ctx.lineTo(ixx, ixy + 4); ctx.lineTo(ixx - 4, ixy);
+          ctx.closePath(); ctx.fill();
+          if (worldPx > W * 1.45) {
+            ctx.fillStyle = "rgba(254, 240, 138, 0.88)";
+            ctx.font = "bold 8.5px monospace";
+            ctx.fillText(ix.name.split(" ")[0], ixx + 6, ixy + 3);
+          }
+        }
+        ctx.restore();
+      }
+      // 3-Route Compare Slots (#19)
+      if (window._routeSlots && window._routeSlots.length > 0) {
+        ctx.save();
+        ctx.setLineDash([6, 4]);
+        ctx.lineWidth = 2;
+        window._routeSlots.forEach((slot, si) => {
+          ctx.strokeStyle = slot.color;
+          ctx.beginPath();
+          slot.hops.forEach((h, i) => {
+            const [sx, sy] = toScreen(h.lon, h.lat);
+            if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+          });
+          ctx.stroke();
+          ctx.fillStyle = slot.color;
+          ctx.font = "bold 10px monospace";
+          ctx.fillText(`SLOT ${si + 1}: ${slot.label}`, 16, topBar + 22 + si * 14);
+        });
+        ctx.restore();
+      }
+      // Cyberpunk Radar Sweep (#16)
+      if (window._showRadarSweep) {
+        const ug = ((window._lastStatus || {}).vvo_probe || {}).user_geo;
+        const [rx, ry] = ug && ug.lon != null ? toScreen(ug.lon, ug.lat) : [W / 2, topBar + viewH / 2];
+        window._radarSweepAngle = (window._radarSweepAngle + 0.05) % (Math.PI * 2);
+        ctx.save();
+        ctx.beginPath(); ctx.moveTo(rx, ry);
+        ctx.arc(rx, ry, Math.min(W, viewH) * 0.38, window._radarSweepAngle - 0.35, window._radarSweepAngle);
+        ctx.closePath();
+        ctx.fillStyle = "rgba(34, 211, 238, 0.16)"; ctx.fill();
         ctx.restore();
       }
       // Cable Landing Stations (#63) when zoomed into Northeast Asia
@@ -6766,10 +7330,176 @@
       const target_ips = rawTargets.split(/[\s,;]+/).map(s => s.trim()).filter(Boolean);
       const local_port = Math.max(1024, Math.min(65535, parseInt(document.getElementById("localRedirPort")?.value || "27999", 10)));
       const responder_mode = (document.getElementById("localRedirMode")?.value || "probe").trim();
-      const res = await api("POST", "/local-redirect", { enabled, target_ips, local_port, responder_mode, echo_enabled: true, save: true });
+      const target_ping_ms = Math.max(0, Math.min(150, parseInt(document.getElementById("localRedirPing")?.value || "0", 10)));
+      const humanize_curve = !!document.getElementById("localRedirHuman")?.checked;
+      const rawGeo = (document.getElementById("localRedirGeoCity")?.value || "").trim();
+      const auto_geoip_cities = rawGeo ? rawGeo.split(",").map(s => s.trim()).filter(Boolean) : [];
+      const auto_disable_min = parseInt(document.getElementById("localRedirTimer")?.value || "0", 10) || 0;
+      const res = await api("POST", "/local-redirect", {
+        enabled, target_ips, local_port, responder_mode, target_ping_ms, humanize_curve, auto_geoip_cities, auto_disable_min, echo_enabled: true, save: true
+      });
       render(res.status);
-      showToast(enabled ? `Make Vladivostok Ping 1ms ON (${responder_mode}): ${target_ips.length} target(s)` : "Make Vladivostok Ping 1ms: OFF");
+      showToast(enabled ? `Make Vladivostok Ping ${target_ping_ms > 0 ? target_ping_ms + "ms" : "1ms"} ON` : "Make Vladivostok Ping 1ms: OFF");
     }
+
+    async function testLocalRedirect() {
+      showToast("Sending 32-byte 0x01 probe...");
+      const res = await api("POST", "/local-redirect/test", {});
+      if (res.ok) showToast(`✅ OK: ${res.reply_type} from ${res.from_ip}:${res.port} in ${res.rtt_ms}ms`);
+      else showToast(`❌ ${res.error || "No 0x02 reply"}`);
+    }
+
+    async function applyPerCityDelay() {
+      const city = (document.getElementById("perCityName")?.value || "").trim();
+      const delay_ms = parseInt(document.getElementById("perCityMs")?.value || "0", 10) || 0;
+      if (!city) return;
+      const res = await api("POST", "/city-delay", { city, delay_ms });
+      render(res.status);
+      showToast(delay_ms > 0 ? `Set ${city}: +${delay_ms}ms` : `Cleared custom delay for ${city}`);
+    }
+
+    function calcFaceitCqs() {
+      const p = Math.max(1, Number(document.getElementById("cqsPingIn")?.value || 40));
+      const j = Math.max(0, Number(document.getElementById("cqsJitIn")?.value || 0));
+      const l = Math.max(0, Number(document.getElementById("cqsLossIn")?.value || 0));
+      const score = Math.max(0, Math.min(100, Math.round(100 - p * 0.45 - j * 2.0 - l * 4.0)));
+      const cat = score >= 70 ? "BEST" : (score >= 42 ? "POSSIBLE" : "OUT_OF_BOUNDS");
+      const el = document.getElementById("cqsCalcOut");
+      if (el) {
+        el.className = "ping-badge " + (score >= 70 ? "exempt" : (score >= 42 ? "neutral" : "penalized"));
+        el.textContent = `CQS ~${score} (${cat})`;
+      }
+    }
+
+    async function undoConfigBackup() {
+      try {
+        const res = await api("POST", "/config/undo", {});
+        render(res.status);
+        showToast("↩ Rolled back to previous config!");
+      } catch (e) { showToast("No backup to undo"); }
+    }
+
+    async function restartWindivert() {
+      const res = await api("POST", "/windivert/restart", {});
+      render(res.status);
+      showToast(res.ok ? "🔄 WinDivert handle reloaded!" : "Reload failed");
+    }
+
+    async function saveWebhookCfg() {
+      const payload = {
+        enabled: !!document.getElementById("whEnabledSwitch")?.checked,
+        discord_url: (document.getElementById("whDiscordUrl")?.value || "").trim(),
+        telegram_token: (document.getElementById("whTgToken")?.value || "").trim(),
+        telegram_chat_id: (document.getElementById("whTgChat")?.value || "").trim(),
+        save: true,
+      };
+      const res = await api("POST", "/webhook", payload);
+      render(res.status);
+      showToast("Saved Webhook alert settings!");
+    }
+
+    async function testWebhookCfg() {
+      const res = await api("POST", "/webhook/test", {});
+      showToast(res.ok ? `✅ Sent test alert (${(res.sent || []).join(", ")})` : `❌ ${(res.errors || ["No URL/token"]).join("; ")}`);
+    }
+
+    async function runMtuDiscover() {
+      const out = document.getElementById("diagOutput");
+      if (out) { out.style.display = "block"; out.textContent = "Running binary-search Path MTU discovery to Vladivostok..."; }
+      const res = await api("POST", "/diag/mtu-discover", {});
+      if (out) out.innerHTML = `<b>Optimal Path MTU to ${res.target_ip}:</b> <span style="color:#4ade80;">${res.optimal_mtu}</span> (payload ${res.best_payload}B, ${res.steps.length} probes)`;
+    }
+
+    async function runUdpBurstTest() {
+      const out = document.getElementById("diagOutput");
+      if (out) { out.style.display = "block"; out.textContent = "Sending 50 rapid UDP 27015 probes..."; }
+      const res = await api("POST", "/diag/udp-burst", { count: 50 });
+      if (out) out.innerHTML = `<b>50-pkt UDP Burst (${res.target_ip}:27015):</b><br/>Recv: ${res.received}/${res.sent} | Loss: <b>${res.loss_pct}%</b> | Avg: ${res.avg_ms ?? "--"}ms | Jitter: ±${res.jitter_ms}ms`;
+    }
+
+    async function learnCurrentWhitelist() {
+      const res = await api("POST", "/whitelist/learn", {});
+      render(res.status);
+      showToast(`🔒 Locked ${res.added || 0} active green IP(s) into bypass_ips`);
+    }
+
+    async function openSafetyProof() {
+      const modal = document.getElementById("pfGenericModal");
+      document.getElementById("pfModalTitle").textContent = "🛡️ PATHFINDER Safety & SHA-256 Proof";
+      const body = document.getElementById("pfModalBody");
+      body.textContent = "Computing SHA-256 hashes & verifying WinDivert64.sys signature...";
+      modal.classList.add("open");
+      const res = await api("GET", "/safety-proof");
+      const p = res.proof || {};
+      body.innerHTML =
+        `<div style="margin-bottom:6px;"><b>Version:</b> v${p.version} | <b>Smart App Control:</b> ${p.smart_app_control}</div>` +
+        `<div style="margin-bottom:8px;color:#86efac;"><b>WinDivert64.sys Sig:</b> ${p.windivert_signature}</div>` +
+        (p.files || []).map(f => `<div style="margin-bottom:5px;word-break:break-all;"><b>${f.name}</b> (${f.size_kb} KB)<br/><span style="color:#94a3b8;">SHA256: ${f.sha256}</span></div>`).join("");
+    }
+
+    async function openLanQrModal() {
+      const modal = document.getElementById("pfGenericModal");
+      document.getElementById("pfModalTitle").textContent = "📱 Phone Control (Local LAN)";
+      const body = document.getElementById("pfModalBody");
+      const res = await api("GET", "/lan-qr");
+      body.innerHTML =
+        `<div><b>Local URL:</b> <span style="color:#38bdf8;">${res.url}</span></div>` +
+        `<div style="margin-top:6px;color:#facc15;">${res.local_only ? "Note: listen_host is currently 127.0.0.1 (PC-only for maximum security). Set listen_host to 0.0.0.0 in config.json to enable LAN phone access." : "LAN mode active! Open the URL above on your phone on the same Wi-Fi."}</div>`;
+      modal.classList.add("open");
+    }
+
+    function generateShareWinCard() {
+      const st = window._lastStatus || {};
+      const lr = st.local_udp_redirect || {};
+      const vp = st.vvo_probe || {};
+      const cv = document.createElement("canvas");
+      cv.width = 1200; cv.height = 675;
+      const ctx = cv.getContext("2d");
+      const g = ctx.createLinearGradient(0, 0, 1200, 675);
+      g.addColorStop(0, "#090d16"); g.addColorStop(1, "#111c2d");
+      ctx.fillStyle = g; ctx.fillRect(0, 0, 1200, 675);
+      ctx.strokeStyle = "#22c55e"; ctx.lineWidth = 4; ctx.strokeRect(24, 24, 1152, 627);
+      ctx.fillStyle = "#4ade80"; ctx.font = "bold 44px monospace";
+      ctx.fillText("PATHFINDER v2.2.0-beta // VLADIVOSTOK", 64, 110);
+      const shown = lr.enabled ? (lr.target_ping_ms > 0 ? `${lr.target_ping_ms}ms` : "1ms") : (vp.ping_ms != null ? `${vp.ping_ms}ms` : "--");
+      ctx.fillStyle = "#ffffff"; ctx.font = "bold 160px monospace";
+      ctx.fillText(shown, 64, 330);
+      ctx.fillStyle = "#94a3b8"; ctx.font = "bold 30px monospace";
+      ctx.fillText(`REAL VVO: ${vp.ping_ms ?? "--"}ms   |   NSK: ${vp.nsk_ping_ms ?? "--"}ms   |   BLOCKED: ${(st.packets_dropped || 0).toLocaleString()}`, 64, 430);
+      ctx.fillStyle = "#38bdf8"; ctx.font = "24px monospace";
+      ctx.fillText("100% Open Source • Signed WinDivert64.sys • github.com/zloybik/Only-Vladivostok-Server-Faceit-V2", 64, 595);
+      const a = document.createElement("a");
+      a.href = cv.toDataURL("image/png"); a.download = "pathfinder-win-card-1200x675.png";
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      showToast("🖼️ Saved 1200×675 X/Twitter Share Win Card!");
+    }
+
+    function openOnboardingWizard() {
+      const modal = document.getElementById("pfGenericModal");
+      document.getElementById("pfModalTitle").textContent = "🚀 PATHFINDER Quick Setup (3 Steps)";
+      document.getElementById("pfModalBody").innerHTML =
+        `<div style="margin-bottom:8px;"><b>Step 1:</b> Choose your preferred FACEIT server preset:</div>` +
+        `<div style="display:flex;gap:6px;margin-bottom:10px;">` +
+        `<button type="button" class="btn btn-sm" style="flex:1;color:#86efac;" onclick="applyQuickProfile('vdk');document.getElementById('pfGenericModal').classList.remove('open');localStorage.setItem('pf_onboarded','1');">⚡ Vladivostok Only</button>` +
+        `<button type="button" class="btn btn-sm" style="flex:1;" onclick="applyQuickProfile('both');document.getElementById('pfGenericModal').classList.remove('open');localStorage.setItem('pf_onboarded','1');">🌏 VDK + Novosibirsk</button>` +
+        `</div>` +
+        `<div style="margin-bottom:6px;"><b>Step 2:</b> Restart FACEIT Anti-Cheat once and wait 5–10 min for <b>SYNC: READY</b>.</div>` +
+        `<div><b>Step 3:</b> Queue up! Closing during a match is optional (cs2.exe is auto-bypassed at 0ms).</div>`;
+      modal.classList.add("open");
+    }
+
+    // Add RU language pack (#42) using ASCII-safe unicode escapes
+    I18N.ru = Object.assign({}, I18N.en, {
+      tabServers: "\u0421\u0435\u0440\u0432\u0435\u0440\u044b",
+      tabDelay: "\u0417\u0430\u0434\u0435\u0440\u0436\u043a\u0430",
+      tabProcess: "\u041f\u0440\u043e\u0446\u0435\u0441\u0441",
+      tabLive: "\u041b\u0430\u0439\u0432",
+      secPriority: "\u041f\u0440\u0438\u043e\u0440\u0438\u0442\u0435\u0442\u043d\u044b\u0435 \u0441\u0435\u0440\u0432\u0435\u0440\u044b (0ms)",
+      vladTitle: "\u0412\u043b\u0430\u0434\u0438\u0432\u043e\u0441\u0442\u043e\u043a",
+      nskTitle: "\u041d\u043e\u0432\u043e\u0441\u0438\u0431\u0438\u0440\u0441\u043a",
+      btnPanic: "\u0421\u0411\u0420\u041e\u0421 (PANIC 0ms)",
+      btnApply: "\u041f\u0440\u0438\u043c\u0435\u043d\u0438\u0442\u044c",
+    });
 
     async function saveCustomProfile() {
       const inp = document.getElementById("profileNameInput");
