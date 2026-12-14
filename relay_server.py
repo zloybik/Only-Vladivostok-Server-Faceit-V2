@@ -1101,6 +1101,26 @@ class ProcessSocketMapper:
         self._wake_event.set()
         return None, ""
 
+    def lookup_sync(self, proto: str, local_port: int) -> Tuple[Optional[int], str]:
+        """Cache lookup with instant synchronous refresh on miss (prevents packet #1 leaks on UDP 27015)."""
+        if local_port <= 0:
+            return None, ""
+        with self._lock:
+            table = self._tcp_ports if proto == "TCP" else self._udp_ports
+            entry = table.get(local_port)
+        if entry is not None:
+            return entry[0], entry[1]
+        try:
+            self._refresh_once()
+        except Exception:
+            pass
+        with self._lock:
+            table = self._tcp_ports if proto == "TCP" else self._udp_ports
+            entry = table.get(local_port)
+        if entry is not None:
+            return entry[0], entry[1]
+        return None, ""
+
     def is_process_running(self, exe_name: str) -> bool:
         target = exe_name.strip().lower()
         if not target:
@@ -3110,13 +3130,18 @@ class WinDivertInterceptor:
                             self._outbound_probe_ts[remote_ip] = now_raw
                     self._last_peer_pkt_ts[remote_ip] = now_raw
 
-            # Resolve local socket -> PID -> process_name via non-blocking cache.
+            # Resolve local socket -> PID -> process_name.
+            # For UDP 27015 (FACEIT AC probes), use synchronous refresh on cache miss
+            # so packet #1 of a brand-new socket can never leak past DROP 100%.
             local_port = 0
             if proto in ("TCP", "UDP"):
                 local_port = int(
                     (packet.src_port if packet.is_outbound else packet.dst_port) or 0
                 )
-            _, process_name = self.socket_mapper.lookup(proto, local_port)
+            if proto == "UDP" and port == 27015:
+                _, process_name = self.socket_mapper.lookup_sync(proto, local_port)
+            else:
+                _, process_name = self.socket_mapper.lookup(proto, local_port)
 
             should_apply, _ = self.process_filter.should_apply_delay_rules(
                 proto, process_name
