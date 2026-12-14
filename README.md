@@ -351,6 +351,13 @@ PATHFINDER operates **purely at the Windows network layer (WFP / WinDivert)** �
 209. Keeps a visible console window and clean local browser UI with zero stealth behavior.
 210. 100% reproducible from plain public Python source — anyone (including FACEIT engineers) can inspect every line on GitHub.
 
+<p align="center">
+  <br />
+  <img src="assets/stare.jpg" alt="Still asking if FACEIT AC will ban?" width="220" />
+  <br />
+  <sub><i>"Still asking if FACEIT AC will ban?"</i></sub>
+</p>
+
 </details>
 
 ### What It Does (and Does NOT Do)
@@ -695,6 +702,13 @@ PATHFINDER は **ExitLag・GearUP・Wireshark・Windows ファイアウォール
 208. HWID BAN 回避ツールやマルチアカウント偽装機能を一切含みません。
 209. 可視コンソールとローカルブラウザ UI で動作し、ステルス挙動はゼロです。
 210. 公開 Python ソースから誰でも（FACEIT エンジニアを含め）全行を検証・再現ビルドできます。
+
+<p align="center">
+  <br />
+  <img src="assets/stare.jpg" alt="それでもBANされるか聞いてくる顔" width="220" />
+  <br />
+  <sub><i>「それでもまだ『BANされる？』って聞く顔」</i></sub>
+</p>
 
 </details>
 

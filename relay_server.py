@@ -5045,6 +5045,23 @@ def make_control_handler(
                 self.wfile.write(raw)
                 return
 
+            if path == "/stare.jpg":
+                img_path = os.path.join(SCRIPT_DIR, "assets", "stare.jpg")
+                if not os.path.isfile(img_path):
+                    img_path = os.path.join(SCRIPT_DIR, "stare.jpg")
+                if not os.path.isfile(img_path):
+                    self._send_json(404, {"error": "stare.jpg not found"})
+                    return
+                with open(img_path, "rb") as fh:
+                    raw = fh.read()
+                self.send_response(200)
+                self.send_header("Content-Type", "image/jpeg")
+                self.send_header("Content-Length", str(len(raw)))
+                self.send_header("Cache-Control", "public, max-age=3600")
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+
             if path in ("/", "/index.html", "/ui"):
                 ui_path = os.path.join(SCRIPT_DIR, "ui.html")
                 if not os.path.isfile(ui_path):
