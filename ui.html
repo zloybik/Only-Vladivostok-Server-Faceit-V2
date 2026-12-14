@@ -1972,14 +1972,15 @@
           <span class="row-sub">Notify on SYNC: READY</span>
           <label class="switch"><input type="checkbox" id="whEnabledSwitch" onchange="saveWebhookCfg()" /><span class="slider"></span></label>
         </div>
-        <input id="whDiscordUrl" class="text-input" placeholder="Discord Webhook URL (https://discord.com/api/webhooks/...)" />
+        <input id="whDiscordUrl" type="password" autocomplete="off" class="text-input" placeholder="Discord Webhook URL (https://discord.com/api/webhooks/...)" />
         <div class="row" style="gap:5px;">
-          <input id="whTgToken" class="text-input" style="flex:1;" placeholder="Telegram Bot Token" />
-          <input id="whTgChat" class="text-input" style="width:92px;" placeholder="Chat ID" />
+          <input id="whTgToken" type="password" autocomplete="off" class="text-input" style="flex:1;" placeholder="Telegram Bot Token" />
+          <input id="whTgChat" type="password" autocomplete="off" class="text-input" style="width:92px;" placeholder="Chat ID" />
         </div>
         <div class="row" style="gap:5px;">
           <button type="button" class="btn btn-sm" style="flex:1;" onclick="saveWebhookCfg()">Save Alerts</button>
           <button type="button" class="btn btn-sm" onclick="testWebhookCfg()">Send Test</button>
+          <button type="button" id="btnWhEye" class="btn btn-sm" title="Show/Hide secrets" onclick="toggleWebhookMask()">👁</button>
         </div>
       </div>
     </div>
@@ -7382,6 +7383,15 @@
       const res = await api("POST", "/windivert/restart", {});
       render(res.status);
       showToast(res.ok ? "🔄 WinDivert handle reloaded!" : "Reload failed");
+    }
+
+    function toggleWebhookMask() {
+      const ids = ["whDiscordUrl", "whTgToken", "whTgChat"];
+      const cur = document.getElementById("whDiscordUrl")?.type || "password";
+      const next = cur === "password" ? "text" : "password";
+      ids.forEach(id => { const el = document.getElementById(id); if (el) el.type = next; });
+      const btn = document.getElementById("btnWhEye");
+      if (btn) btn.textContent = next === "password" ? "👁" : "🙈";
     }
 
     async function saveWebhookCfg() {
