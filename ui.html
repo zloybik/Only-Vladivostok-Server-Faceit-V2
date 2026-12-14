@@ -2899,6 +2899,10 @@
       if (whSw) whSw.checked = !!wh.enabled;
       const whD = document.getElementById("whDiscordUrl");
       if (whD && document.activeElement !== whD && wh.discord_url) whD.value = wh.discord_url;
+      const whT = document.getElementById("whTgToken");
+      if (whT && document.activeElement !== whT && wh.telegram_token) whT.value = wh.telegram_token;
+      const whC = document.getElementById("whTgChat");
+      if (whC && document.activeElement !== whC && wh.telegram_chat_id) whC.value = wh.telegram_chat_id;
       drawPingHistoryChart((st.vvo_probe || {}).history || []);
       const pTimer = document.getElementById("panicTimerNote");
       if (pTimer) {
