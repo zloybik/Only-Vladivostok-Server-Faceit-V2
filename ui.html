@@ -1785,7 +1785,12 @@
       <div class="section-title">Per-City Delay &amp; FACEIT CQS Calculator</div>
       <div class="card" style="gap:7px;">
         <div class="row" style="gap:5px;">
-          <input id="perCityName" class="text-input" style="flex:1;" placeholder="City (e.g. Novosibirsk, Astana)" />
+          <select id="perCityName" class="select-input" style="flex:1;">
+            <option value="">Nothing</option>
+            <option value="Vladivostok">VDK Only</option>
+            <option value="Novosibirsk">NSK Only</option>
+            <option value="Both">Both</option>
+          </select>
           <input id="perCityMs" type="number" min="0" max="3000" value="120" class="num-input" style="width:64px;" />
           <button type="button" class="btn btn-sm" onclick="applyPerCityDelay()">Set ms</button>
         </div>
@@ -7354,12 +7359,15 @@
     }
 
     async function applyPerCityDelay() {
-      const city = (document.getElementById("perCityName")?.value || "").trim();
-      const delay_ms = parseInt(document.getElementById("perCityMs")?.value || "0", 10) || 0;
-      if (!city) return;
-      const res = await api("POST", "/city-delay", { city, delay_ms });
+      const sel = (document.getElementById("perCityName")?.value || "").trim();
+      const delay_ms = Math.max(0, parseInt(document.getElementById("perCityMs")?.value || "0", 10) || 0);
+      const vdkMs = (sel === "Vladivostok" || sel === "Both") ? delay_ms : 0;
+      const nskMs = (sel === "Novosibirsk" || sel === "Both") ? delay_ms : 0;
+      await api("POST", "/city-delay", { city: "Vladivostok", delay_ms: vdkMs });
+      const res = await api("POST", "/city-delay", { city: "Novosibirsk", delay_ms: nskMs });
       render(res.status);
-      showToast(delay_ms > 0 ? `Set ${city}: +${delay_ms}ms` : `Cleared custom delay for ${city}`);
+      const lbl = !sel ? "Nothing (0ms)" : (sel === "Both" ? `VDK + NSK: +${delay_ms}ms` : `${sel}: +${delay_ms}ms`);
+      showToast(`Per-City Delay: ${lbl}`);
     }
 
     function calcFaceitCqs() {
