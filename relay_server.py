@@ -4977,6 +4977,8 @@ def make_control_handler(
     local_redirector: LocalUdpRedirector,
     expected_token: str,
 ) -> type[BaseHTTPRequestHandler]:
+    lan_state: Dict[str, Any] = {"server": None, "enabled": False, "ip": ""}
+
     class ControlHandler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: Any) -> None:
             # Suppress noisy default HTTP access logs so live IP logs stay readable.
@@ -5103,6 +5105,8 @@ def make_control_handler(
             elif path == "/lan-qr":
                 lan_ip = _get_lan_ipv4()
                 c_port = int(engine.config.get("control", {}).get("port", 9090))
+                listen_h = str(engine.config.get("control", {}).get("listen_host", "127.0.0.1"))
+                lan_active = (listen_h == "0.0.0.0") or bool(lan_state.get("enabled"))
                 self._send_json(
                     200,
                     {
@@ -5110,7 +5114,7 @@ def make_control_handler(
                         "lan_ip": lan_ip,
                         "port": c_port,
                         "url": f"http://{lan_ip}:{c_port}/",
-                        "local_only": str(engine.config.get("control", {}).get("listen_host", "127.0.0.1")) == "127.0.0.1",
+                        "lan_active": lan_active,
                     },
                 )
             elif path == "/sockets":
@@ -5305,6 +5309,44 @@ def make_control_handler(
                     t_ip = str(payload.get("ip") or vvo_probe.target_ip or "5.101.218.35").strip()
                     res = _run_mtu_discover(t_ip)
                     self._send_json(200, res)
+                elif path == "/lan-mode":
+                    want = bool(payload.get("enabled", False))
+                    lan_ip = _get_lan_ipv4()
+                    c_port = int(engine.config.get("control", {}).get("port", 9090))
+                    err = ""
+                    if want:
+                        if lan_state.get("server") is None and str(engine.config.get("control", {}).get("listen_host", "127.0.0.1")) != "0.0.0.0":
+                            try:
+                                srv = ThreadingHTTPServer((lan_ip, c_port), ControlHandler)
+                                threading.Thread(target=srv.serve_forever, name="lan-http", daemon=True).start()
+                                lan_state["server"] = srv
+                                lan_state["enabled"] = True
+                                lan_state["ip"] = lan_ip
+                            except OSError as exc:
+                                err = str(exc)
+                        else:
+                            lan_state["enabled"] = True
+                    else:
+                        srv = lan_state.get("server")
+                        lan_state["server"] = None
+                        lan_state["enabled"] = False
+                        if srv is not None:
+                            def _stop_lan(_s: Any = srv) -> None:
+                                try:
+                                    _s.shutdown()
+                                    _s.server_close()
+                                except Exception:
+                                    pass
+                            threading.Thread(target=_stop_lan, daemon=True).start()
+                    self._send_json(
+                        200,
+                        {
+                            "ok": not err,
+                            "error": err,
+                            "lan_active": bool(lan_state.get("enabled")),
+                            "url": f"http://{lan_ip}:{c_port}/",
+                        },
+                    )
                 elif path == "/network-doctor":
                     dns_stats = vvo_probe._run_ping_stats("1.1.1.1", count=2)
                     dns_ms = dns_stats.get("ping_ms")

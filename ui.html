@@ -7438,13 +7438,29 @@
 
     async function openLanQrModal() {
       const modal = document.getElementById("pfGenericModal");
-      document.getElementById("pfModalTitle").textContent = "📱 Phone Control (Local LAN)";
+      document.getElementById("pfModalTitle").textContent = "📱 Phone Control (Local Wi-Fi)";
       const body = document.getElementById("pfModalBody");
       const res = await api("GET", "/lan-qr");
+      const on = !!res.lan_active;
+      const qrImg = `https://api.qrserver.com/v1/create-qr-code/?size=160x160&bgcolor=0d1017&color=e2e8f0&data=${encodeURIComponent(res.url)}`;
       body.innerHTML =
-        `<div><b>Local URL:</b> <span style="color:#38bdf8;">${res.url}</span></div>` +
-        `<div style="margin-top:6px;color:#facc15;">${res.local_only ? "Note: listen_host is currently 127.0.0.1 (PC-only for maximum security). Set listen_host to 0.0.0.0 in config.json to enable LAN phone access." : "LAN mode active! Open the URL above on your phone on the same Wi-Fi."}</div>`;
+        `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;">` +
+        `<span>Status: <b style="color:${on ? "#4ade80" : "#9ca3af"};">${on ? "LAN ACTIVE" : "PC-ONLY (OFF)"}</b></span>` +
+        `<button type="button" class="btn btn-sm" style="${on ? "color:#fca5a5;border-color:#7f2d2d;" : "color:#86efac;border-color:#23542f;"}" onclick="toggleLanPhoneAccess(${!on})">${on ? "Disable LAN" : "Enable 1-Click LAN"}</button>` +
+        `</div>` +
+        `<div style="margin-bottom:8px;"><b>Phone URL:</b> <span style="color:#38bdf8;">${res.url}</span> ` +
+        `<button type="button" class="mini-btn" onclick="navigator.clipboard.writeText('${res.url}');showToast('Copied URL!')">Copy</button></div>` +
+        (on
+          ? `<div style="text-align:center;margin:8px 0;"><img src="${qrImg}" width="160" height="160" style="border-radius:6px;border:1px solid #2e3446;" alt="QR" /><div style="font-size:9.5px;color:#94a3b8;margin-top:4px;">Scan on your phone (same Wi-Fi) — no config editing needed!</div></div>`
+          : `<div style="color:#94a3b8;font-size:10px;">Click <b>Enable 1-Click LAN</b> above to turn on phone control immediately (zero config.json editing, no restart needed).</div>`);
       modal.classList.add("open");
+    }
+
+    async function toggleLanPhoneAccess(enable) {
+      const res = await api("POST", "/lan-mode", { enabled: !!enable });
+      if (!res.ok && res.error) showToast("LAN Error: " + res.error);
+      else showToast(enable ? "📱 Phone LAN Control: ON" : "📱 Phone LAN Control: OFF");
+      openLanQrModal();
     }
 
     function generateShareWinCard() {
