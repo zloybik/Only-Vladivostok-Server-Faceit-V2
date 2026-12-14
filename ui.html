@@ -1374,7 +1374,7 @@
       <div id="tAboutSafe" class="about-safe"></div>
       <div class="faq-item">
         <div class="faq-q">Q: Why didn't my FACEIT pings update immediately?</div>
-        <div class="faq-a">FACEIT Anti-Cheat measures pings on startup/intervals and uses a rolling CQS window. Restart FACEIT AC once and wait 5–10 minutes until the top bar shows SYNC: READY.</div>
+        <div class="faq-a">FACEIT Anti-Cheat updates pings right after completing a probe wave (plus ~1 minute buffer). Restart FACEIT AC once and wait until the top bar shows SYNC: READY.</div>
       </div>
       <div class="faq-item">
         <div class="faq-q">Q: Why is Vladivostok ~200ms?</div>
@@ -2702,31 +2702,44 @@
         acText.style.color = "#facc15";
       }
       const changedAgo = Number(st.rules_changed_ago_sec || 0);
-      const syncTarget = 600;
-      const isSyncReady = Boolean(ac.detected && changedAgo >= syncTarget);
+      const waveAgo = ac.last_wave_ago_sec != null ? Number(ac.last_wave_ago_sec) : null;
+      const syncBufferSec = 60; // +1 minute after all AC pings complete
+      const waveAfterRules = Boolean(ac.detected && waveAgo !== null && waveAgo <= changedAgo + 10);
+      const isSyncReady = Boolean(waveAfterRules && waveAgo >= syncBufferSec);
       if (isSyncReady) {
         acSync.className = "ac-strip-right ready";
         acSync.textContent = currentLang === "ja" ? "反映: READY" : "SYNC: READY";
-      } else if (ac.detected) {
-        const rem = Math.max(0, Math.ceil(syncTarget - changedAgo));
+      } else if (waveAfterRules) {
+        const rem = Math.max(0, Math.ceil(syncBufferSec - waveAgo));
         const mm = String(Math.floor(rem / 60)).padStart(2, "0");
         const ss = String(rem % 60).padStart(2, "0");
         acSync.className = "ac-strip-right wait";
         acSync.textContent = currentLang === "ja" ? `反映目安 ~${mm}:${ss}` : `Sync ~${mm}:${ss}`;
+      } else if (ac.detected) {
+        acSync.className = "ac-strip-right wait";
+        acSync.textContent = currentLang === "ja" ? "次回波待ち..." : "Waiting wave...";
       } else {
         acSync.className = "ac-strip-right";
         acSync.textContent = currentLang === "ja" ? "AC未検出" : "No AC wave";
       }
 
-      // Trigger Web Audio chimes on AC detection or SYNC READY transitions
+      // Trigger Web Audio chimes, TTS & Webhooks on AC detection or SYNC READY transitions
       if (window._prevAcDetected === false && ac.detected) {
         playAlertChime("ac");
       }
       if (window._prevSyncReady === false && isSyncReady) {
-        playAlertChime("ready");
+        playPackTone(localStorage.getItem("pf_sound_pack") || "chime");
         showToast(currentLang === "ja" ? "🔔 SYNC READY — FACEIT を更新してプレイ！" : "🔔 SYNC READY — Refresh FACEIT!");
+        if (localStorage.getItem("pf_tts_on") === "1" && "speechSynthesis" in window) {
+          const u = new SpeechSynthesisUtterance(currentLang === "ja" ? "反映完了しました。FACEITを更新してください。" : "FACEIT sync ready. You can queue now.");
+          u.lang = currentLang === "ja" ? "ja-JP" : "en-US";
+          window.speechSynthesis.speak(u);
+        }
         if (window._soundAlertsOn) {
-          api("POST", "/notify", { title: "PATHFINDER: SYNC READY", message: "FACEIT ping window refreshed — ready to queue!" }).catch(() => {});
+          api("POST", "/notify", { title: "PATHFINDER: SYNC READY", message: "All AC pings updated (+1m) — ready to queue!" }).catch(() => {});
+        }
+        if (st.webhook && st.webhook.enabled) {
+          api("POST", "/webhook/test", {}).catch(() => {});
         }
       }
       window._prevAcDetected = !!ac.detected;
@@ -7520,7 +7533,7 @@
         `<button type="button" class="btn btn-sm" style="flex:1;color:#86efac;" onclick="applyQuickProfile('vdk');document.getElementById('pfGenericModal').classList.remove('open');localStorage.setItem('pf_onboarded','1');">⚡ Vladivostok Only</button>` +
         `<button type="button" class="btn btn-sm" style="flex:1;" onclick="applyQuickProfile('both');document.getElementById('pfGenericModal').classList.remove('open');localStorage.setItem('pf_onboarded','1');">🌏 VDK + Novosibirsk</button>` +
         `</div>` +
-        `<div style="margin-bottom:6px;"><b>Step 2:</b> Restart FACEIT Anti-Cheat once and wait 5–10 min for <b>SYNC: READY</b>.</div>` +
+        `<div style="margin-bottom:6px;"><b>Step 2:</b> Restart FACEIT Anti-Cheat once and wait for 1 ping wave (+1 min) until <b>SYNC: READY</b>.</div>` +
         `<div><b>Step 3:</b> Queue up! Closing during a match is optional (cs2.exe is auto-bypassed at 0ms).</div>`;
       modal.classList.add("open");
     }
