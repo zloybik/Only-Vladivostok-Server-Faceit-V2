@@ -1351,7 +1351,7 @@
         <img src="/pathfinder-upper.png" alt="Pathfinder" />
         <div class="header-text" style="min-width:0;">
           <h1>PATHFINDER</h1>
-          <p style="white-space:nowrap;">RELAY v2.2.0-beta <span id="vpnBadge" style="display:none;color:#38bdf8;font-weight:700;"></span></p>
+          <p style="white-space:nowrap;">RELAY v2.2.1-beta <span id="vpnBadge" style="display:none;color:#38bdf8;font-weight:700;"></span></p>
         </div>
       </div>
       <div class="header-controls" style="flex-shrink:0;gap:4px;">
@@ -1557,7 +1557,17 @@
           <div class="row-sub" id="tBanModeLabel" style="margin-bottom:5px;">BANモード（リアルタイム切替 / DNS 53保護）</div>
           <div class="mode-switch">
             <button type="button" id="btnModeDelay" class="mode-btn" onclick="setBanMode('delay')">DELAY (+1000ms)</button>
-            <button type="button" id="btnModeDrop" class="mode-btn" onclick="setBanMode('drop')">DROP (100% loss)</button>
+            <button type="button" id="btnModeDrop" class="mode-btn" onclick="setBanMode('drop')">DROP (95% loss)</button>
+          </div>
+          <div id="dropLossRow" style="display:flex; align-items:center; gap:4px; margin-top:6px; flex-wrap:wrap;">
+            <span class="row-sub" style="font-family:monospace; margin-right:2px;">Loss %:</span>
+            <button type="button" class="mini-btn drop-pct-btn" data-pct="90" onclick="setDropLossPct(90)">90%</button>
+            <button type="button" class="mini-btn drop-pct-btn" data-pct="95" onclick="setDropLossPct(95)">95%</button>
+            <button type="button" class="mini-btn drop-pct-btn" data-pct="98" onclick="setDropLossPct(98)">98%</button>
+            <button type="button" class="mini-btn drop-pct-btn" data-pct="99" onclick="setDropLossPct(99)">99%</button>
+            <button type="button" class="mini-btn drop-pct-btn" data-pct="100" onclick="setDropLossPct(100)">100%</button>
+            <input id="dropLossInput" type="number" min="1" max="100" class="num-input" style="width:46px; padding:2px 4px; font-size:11px;" value="95" />
+            <button type="button" class="mini-btn" onclick="applyDropLossInput()">Set</button>
           </div>
         </div>
         <div class="sync-row">
@@ -2089,7 +2099,7 @@
         <button type="button" id="btnDoctor" class="mini-btn" style="color:#4ade80; border-color:#23542f;" title="Run 1-click Network Doctor self-check" onclick="runNetworkDoctor()">Doctor</button>
         <button type="button" id="btnCopyDebug" class="mini-btn" title="Copy diagnostic report for bug reports" onclick="copyDebugInfo()">Debug</button>
       </div>
-      <a id="footerRepo" href="https://github.com/zloybik/Only-Vladivostok-Server-Faceit-V2" target="_blank" rel="noopener">v2.2.0-beta | GitHub</a>
+      <a id="footerRepo" href="https://github.com/zloybik/Only-Vladivostok-Server-Faceit-V2" target="_blank" rel="noopener">v2.2.1-beta | GitHub</a>
       <span id="footerUptime" style="color:#666;"></span>
     </div>
   </div>
@@ -2467,7 +2477,8 @@
       const t = tr();
 
       const banMode = st.ban_mode || "delay";
-      const banLabel = banMode === "drop" ? "DROP 100%" : `${t.banPrefix} +${st.extra_delay_ms}ms`;
+      const dropPct = Math.max(1, Math.min(100, Number(st.drop_loss_pct ?? 95)));
+      const banLabel = banMode === "drop" ? `DROP ${dropPct}%` : `${t.banPrefix} +${st.extra_delay_ms}ms`;
 
       const asInfo = st.auto_safe || {};
       const dot = document.getElementById("statusDot");
@@ -2477,7 +2488,7 @@
       } else {
         document.getElementById("statusText").textContent = !st.global_enabled
           ? t.statusOff
-          : (banMode === "drop" ? `${t.statusActive} (DROP 100%)` : `${t.statusActive} (+${st.extra_delay_ms}ms)`);
+          : (banMode === "drop" ? `${t.statusActive} (DROP ${dropPct}%)` : `${t.statusActive} (+${st.extra_delay_ms}ms)`);
       }
 
       // Vladivostok & Novosibirsk route probe bar
@@ -2783,8 +2794,18 @@
       const btnDelay = document.getElementById("btnModeDelay");
       const btnDrop = document.getElementById("btnModeDrop");
       btnDelay.textContent = `DELAY (+${st.extra_delay_ms}ms)`;
+      btnDrop.textContent = `DROP (${dropPct}% loss)`;
       btnDelay.className = "mode-btn" + (banMode === "delay" ? " active-delay" : "");
       btnDrop.className = "mode-btn" + (banMode === "drop" ? " active-drop" : "");
+      const dlRow = document.getElementById("dropLossRow");
+      if (dlRow) dlRow.style.display = banMode === "drop" ? "flex" : "none";
+      const dlIn = document.getElementById("dropLossInput");
+      if (dlIn && document.activeElement !== dlIn) dlIn.value = dropPct;
+      document.querySelectorAll(".drop-pct-btn").forEach(b => {
+        const active = Number(b.dataset.pct) === dropPct;
+        b.style.borderColor = active ? "#ef4444" : "";
+        b.style.color = active ? "#fca5a5" : "";
+      });
 
       // Strict Whitelist toggle
       const strictOn = !!st.strict_whitelist;
@@ -6996,7 +7017,20 @@
       }
       const res = await api("POST", "/toggle", payload);
       render(res.status);
-      showToast(mode === "drop" ? "Ban Mode: DROP (100% loss)" : `Ban Mode: DELAY (+${res.status.extra_delay_ms}ms)`);
+      const dp = res.status.drop_loss_pct ?? 95;
+      showToast(mode === "drop" ? `Ban Mode: DROP (${dp}% loss)` : `Ban Mode: DELAY (+${res.status.extra_delay_ms}ms)`);
+    }
+
+    async function setDropLossPct(pct) {
+      const val = Math.max(1, Math.min(100, parseInt(pct, 10) || 100));
+      const res = await api("POST", "/toggle", { ban_mode: "drop", drop_loss_pct: val, global_enabled: true, save: true });
+      render(res.status);
+      showToast(`DROP Loss set to ${val}%${val < 100 ? " (forces FACEIT API refresh)" : ""}`);
+    }
+
+    async function applyDropLossInput() {
+      const val = document.getElementById("dropLossInput")?.value || "100";
+      await setDropLossPct(val);
     }
 
     function renderWgPreview() {
@@ -7617,7 +7651,7 @@
       ctx.fillStyle = g; ctx.fillRect(0, 0, 1200, 675);
       ctx.strokeStyle = "#22c55e"; ctx.lineWidth = 4; ctx.strokeRect(24, 24, 1152, 627);
       ctx.fillStyle = "#4ade80"; ctx.font = "bold 44px monospace";
-      ctx.fillText("PATHFINDER v2.2.0-beta // VLADIVOSTOK", 64, 110);
+      ctx.fillText("PATHFINDER v2.2.1-beta // VLADIVOSTOK", 64, 110);
       const shown = lr.enabled ? (lr.target_ping_ms > 0 ? `${lr.target_ping_ms}ms` : "1ms") : (vp.ping_ms != null ? `${vp.ping_ms}ms` : "--");
       ctx.fillStyle = "#ffffff"; ctx.font = "bold 160px monospace";
       ctx.fillText(shown, 64, 330);

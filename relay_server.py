@@ -127,7 +127,7 @@ def is_private_or_special_ipv4(ip_str: str) -> bool:
     return False
 
 
-APP_VERSION = "2.2.0-beta"
+APP_VERSION = "2.2.1-beta"
 
 
 def _norm_geo_name(name: str) -> str:
@@ -1364,6 +1364,8 @@ class PolicyEngine:
         self.ping_floor_ms: int = 0
         self.jitter_ms: int = 0
         self.loss_pct: int = 0
+        self.drop_loss_pct: int = 95
+        self._drop_credits: Dict[str, float] = {}
         self.delay_direction: str = "outbound"
         self.city_custom_delays: Dict[str, int] = {}
         self.rules_changed_ts: float = time.monotonic()
@@ -1419,6 +1421,7 @@ class PolicyEngine:
             self.ping_floor_ms = max(0, min(1500, int(delay_cfg.get("ping_floor_ms", 0))))
             self.jitter_ms = max(0, min(500, int(delay_cfg.get("jitter_ms", 0))))
             self.loss_pct = max(0, min(100, int(delay_cfg.get("loss_pct", 0))))
+            self.drop_loss_pct = max(1, min(100, int(delay_cfg.get("drop_loss_pct", 95))))
             raw_cd = delay_cfg.get("city_custom_delays", {})
             if isinstance(raw_cd, dict):
                 self.city_custom_delays = {
@@ -1463,6 +1466,7 @@ class PolicyEngine:
         geo: Optional[GeoInfo],
         proto: str = "",
         port: int = 0,
+        is_outbound: Optional[bool] = None,
     ) -> Tuple[int, str, str]:
         """Return (total_rtt_delay_ms, verdict['pass'|'delay'|'drop'], action_label)."""
         # Always protect DNS (UDP 53) regardless of ban_mode or rules.
@@ -1515,7 +1519,34 @@ class PolicyEngine:
 
             if matched_reason is not None:
                 if self.ban_mode == "drop":
-                    prefix = "SHADOW DROP" if self.dry_run else "DROP 100%"
+                    dlp = self.drop_loss_pct
+                    if dlp >= 100:
+                        prefix = "SHADOW DROP" if self.dry_run else "DROP 100%"
+                        return 0, "drop", f"{prefix} ({matched_reason})"
+                    if is_outbound is False:
+                        # Let inbound replies to intentionally allowed probes pass through
+                        # (so partial loss e.g. 95%/99% does not double-drop on inbound).
+                        eff_ms = self.extra_delay_ms
+                        if eff_ms > 0:
+                            prefix = "SHADOW REPLY" if self.dry_run else f"DROP {dlp}% REPLY"
+                            return eff_ms, "delay", f"{prefix} ({matched_reason})"
+                        return 0, "pass", f"DROP {dlp}% REPLY ({matched_reason})"
+                    if is_outbound is None:
+                        prefix = "SHADOW DROP" if self.dry_run else f"DROP {dlp}%"
+                        return 0, "drop", f"{prefix} ({matched_reason})"
+                    if len(self._drop_credits) > 4096:
+                        self._drop_credits.clear()
+                    credit = self._drop_credits.get(ip_str, 0.0) + (100 - dlp)
+                    if credit >= 100.0:
+                        self._drop_credits[ip_str] = credit - 100.0
+                        eff_ms = self.extra_delay_ms
+                        if eff_ms > 0:
+                            prefix = "SHADOW PASS" if self.dry_run else f"DROP {dlp}% PASS +{eff_ms}ms"
+                            return eff_ms, "delay", f"{prefix} ({matched_reason})"
+                        prefix = "SHADOW PASS" if self.dry_run else f"DROP {dlp}% PASS"
+                        return 0, "pass", f"{prefix} ({matched_reason})"
+                    self._drop_credits[ip_str] = credit
+                    prefix = "SHADOW DROP" if self.dry_run else f"DROP {dlp}%"
                     return 0, "drop", f"{prefix} ({matched_reason})"
                 if self.loss_pct > 0 and random.random() * 100.0 < self.loss_pct:
                     prefix = "SHADOW LOSS" if self.dry_run else "DROP SIM"
@@ -1620,6 +1651,13 @@ class PolicyEngine:
 
             if "loss_pct" in payload:
                 delay_cfg["loss_pct"] = max(0, min(100, int(payload["loss_pct"])))
+
+            if "drop_loss_pct" in payload:
+                new_dlp = max(1, min(100, int(payload["drop_loss_pct"])))
+                if new_dlp != self.drop_loss_pct:
+                    self._drop_credits.clear()
+                    should_flush = True
+                delay_cfg["drop_loss_pct"] = new_dlp
 
             if "nsk_custom_delay_ms" in payload:
                 nsk_ms = max(0, min(3000, int(payload["nsk_custom_delay_ms"])))
@@ -2041,6 +2079,7 @@ class PolicyEngine:
                 "ping_floor_ms": self.ping_floor_ms,
                 "jitter_ms": self.jitter_ms,
                 "loss_pct": self.loss_pct,
+                "drop_loss_pct": self.drop_loss_pct,
                 "nsk_custom_delay_ms": self.city_custom_delays.get("novosibirsk", 0),
                 "delay_direction": self.delay_direction,
                 "panic_resume_in_sec": rem_panic,
@@ -3186,7 +3225,7 @@ class WinDivertInterceptor:
             if geo is not None:
                 self.engine.record_discovered_ip(remote_ip, geo)
             total_delay_ms, verdict, action = self.engine.evaluate(
-                remote_ip, geo, proto=proto, port=port
+                remote_ip, geo, proto=proto, port=port, is_outbound=packet.is_outbound
             )
             measured_rtt = self._record_rtt_sample(
                 remote_ip,
@@ -5716,7 +5755,7 @@ def run_server(
         if not engine.global_enabled:
             delay_line = f"{Ansi.GREEN}0 ms (OFF){Ansi.RESET}"
         elif engine.ban_mode == "drop":
-            delay_line = f"{Ansi.BOLD}{Ansi.RED}DROP 100% loss{Ansi.RESET} (UDP 53 & bypass protected)"
+            delay_line = f"{Ansi.BOLD}{Ansi.RED}DROP {engine.drop_loss_pct}% loss{Ansi.RESET} (UDP 53 & bypass protected)"
         else:
             delay_line = f"{Ansi.RED}+{engine.extra_delay_ms} ms{Ansi.RESET} ({engine.delay_direction})"
 

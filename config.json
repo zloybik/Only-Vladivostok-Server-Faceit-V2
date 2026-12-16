@@ -82,7 +82,8 @@
     "jitter_ms": 0,
     "loss_pct": 0,
     "delay_direction": "outbound",
-    "city_custom_delays": {}
+    "city_custom_delays": {},
+    "drop_loss_pct": 95
   },
   "visual_ping": {
     "enabled": false,
@@ -174,7 +175,7 @@
       "Romania",
       "Turkey",
       "Turkiye",
-      "T\u00fcrkiye",
+      "Türkiye",
       "Kazakhstan"
     ],
     "cities": [
@@ -315,7 +316,7 @@
         "37.221.77.0/24"
       ]
     },
-    "T\u00fcrkiye / Istanbul": {
+    "Türkiye / Istanbul": {
       "ips": [
         "152.233.53.16",
         "152.233.53.8"
@@ -360,7 +361,7 @@
         "89.222.104.0/24"
       ]
     },
-    "Brazil / S\u00e3o Paulo": {
+    "Brazil / São Paulo": {
       "ips": [
         "45.134.141.66",
         "79.127.208.117"
@@ -500,7 +501,7 @@
         "92.223.91.0/24"
       ]
     },
-    "T\u00fcrkiye / Unknown": {
+    "Türkiye / Unknown": {
       "ips": [
         "37.221.77.154"
       ],
