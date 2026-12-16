@@ -94,19 +94,30 @@ if errorlevel 1 (
 )
 
 echo.
-echo [3/5] Packaging EXE + Source ZIP archives...
+echo [3/5] Packaging EXE + Source ZIP archives (sanitizing personal webhooks)...
 set "OUT_APP=!BUILD_DIST!\PathfinderRelay"
-copy /y "config.json" "!OUT_APP!\config.json" >nul
+set "CLEAN_CFG=release_build\config_clean.json"
+"%PY_EXE%" -c "import json; d=json.load(open('config.json','r',encoding='utf-8-sig')); w=d.setdefault('webhook',{}); w['enabled']=False; w['discord_url']=''; w['telegram_token']=''; w['telegram_chat_id']=''; open(r'!CLEAN_CFG!','w',encoding='utf-8').write(json.dumps(d,indent=2,ensure_ascii=False)+'\n')"
+copy /y "!CLEAN_CFG!" "!OUT_APP!\config.json" >nul
 copy /y "ui.html" "!OUT_APP!\ui.html" >nul
 copy /y "pathfinder-upper.png" "!OUT_APP!\pathfinder-upper.png" >nul
 if exist "GeoLite2-City.mmdb" copy /y "GeoLite2-City.mmdb" "!OUT_APP!\GeoLite2-City.mmdb" >nul
+if exist "assets" xcopy /e /i /y "assets" "!OUT_APP!\assets" >nul
 
 if not exist "release_out" mkdir "release_out"
 set "EXE_ZIP=release_out\PathfinderRelay-!REL_TAG!-exe.zip"
 set "SRC_ZIP=release_out\PathfinderRelay-!REL_TAG!-source.zip"
 
 powershell -NoProfile -Command "Compress-Archive -Path '!OUT_APP!\*' -DestinationPath '!EXE_ZIP!' -Force"
-powershell -NoProfile -Command "Compress-Archive -Path @('relay_server.py','pc_ctl.py','config.json','ui.html','pathfinder-upper.png','pathfinder.ico','start.bat','README.md','LICENSE') -DestinationPath '!SRC_ZIP!' -Force"
+set "SRC_STAGE=release_build\src_!REL_TAG!"
+if exist "!SRC_STAGE!" rmdir /s /q "!SRC_STAGE!" >nul 2>&1
+mkdir "!SRC_STAGE!" >nul
+for %%F in (relay_server.py pc_ctl.py ui.html pathfinder-upper.png pathfinder.ico start.bat run_no_exe.ps1 README.md RELEASE_NOTES.md LICENSE) do (
+    if exist "%%F" copy /y "%%F" "!SRC_STAGE!\%%F" >nul
+)
+if exist "assets" xcopy /e /i /y "assets" "!SRC_STAGE!\assets" >nul
+copy /y "!CLEAN_CFG!" "!SRC_STAGE!\config.json" >nul
+powershell -NoProfile -Command "Compress-Archive -Path '!SRC_STAGE!\*' -DestinationPath '!SRC_ZIP!' -Force"
 
 if not exist "!EXE_ZIP!" (
     echo [ERROR] Failed to create !EXE_ZIP!
