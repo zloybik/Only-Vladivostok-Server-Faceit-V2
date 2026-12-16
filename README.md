@@ -1,13 +1,13 @@
 <div align="center">
   <img src="pathfinder-upper.png" alt="PATHFINDER" width="96" />
-  <h1>PATHFINDER — WinDivert GeoIP Relay v2.1.1-beta</h1>
+  <h1>PATHFINDER — WinDivert GeoIP Relay v2.2.1-beta</h1>
   <p>
     <strong>Transparent Windows GeoIP server filter, Live FACEIT Radar &amp; Northeast Asia Route Diagnostics (JA / EN Web UI)</strong><br />
     <sub>Prioritize Vladivostok / Novosibirsk at 0 ms, drop or delay unwanted regions, visualize real ISP routes &amp; subsea cables in HD.</sub>
   </p>
   <p>
     <img src="https://img.shields.io/badge/status-BETA%20TEST-f59e0b?style=for-the-badge" alt="Beta Status" />
-    <img src="https://img.shields.io/badge/version-v2.1.1--beta-22c55e?style=for-the-badge" alt="Version" />
+    <img src="https://img.shields.io/badge/version-v2.2.1--beta-22c55e?style=for-the-badge" alt="Version" />
     <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-3b82f6?style=for-the-badge" alt="Windows" />
     <img src="https://img.shields.io/badge/UI-JA%20%2F%20EN-111111?style=for-the-badge" alt="JA / EN UI" />
   </p>
@@ -25,7 +25,7 @@
 <p align="center">
   <img src="assets/demo-tokyo-live-faceit.png" alt="PATHFINDER Live FACEIT Radar (Tokyo Demo)" width="880" />
   <br />
-  <sub><b>Live FACEIT Radar:</b> Real-time map of FACEIT Anti-Cheat <code>UDP 27015</code> server probes — <b>DROP 100%</b> (red) on unwanted regions while keeping <b>Vladivostok at 0ms</b> (green), with <b>Strict Whitelist</b>, <b>Northeast Asia Cables</b>, and <b>Privacy Mode</b>.</sub>
+  <sub><b>Live FACEIT Radar:</b> Real-time map of FACEIT Anti-Cheat <code>UDP 27015</code> server probes — <b>DROP 95% (+1000ms)</b> (red) on unwanted regions while keeping <b>Vladivostok at 0ms / 1ms</b> (green), with <b>Strict Whitelist</b>, <b>3D Globe</b>, <b>24 Cables</b>, and <b>Privacy Mode</b>.</sub>
 </p>
 
 <p align="center">
@@ -38,8 +38,8 @@
 
 > [!WARNING]
 > **BETA TEST NOTICE / ベータテスト中**
-> This tool is currently in **public beta (`v2.1.1-beta`)**. If you find any bugs or routing quirks, click **Debug** (or **Issue Bundle** in the Process tab) and open an Issue!
-> 本ツールは現在 **ベータテスト中（v2.1.1-beta）** です。不具合や気づいた点があれば **Debug** または **Issue Bundle** からレポートを取得して Issue にてお知らせください。
+> This tool is currently in **public beta (`v2.2.1-beta`)**. If you find any bugs or routing quirks, click **Debug** (or **Issue Bundle** in the Process tab) and open an Issue!
+> 本ツールは現在 **ベータテスト中（v2.2.1-beta）** です。不具合や気づいた点があれば **Debug** または **Issue Bundle** からレポートを取得して Issue にてお知らせください。
 
 ---
 
@@ -49,32 +49,30 @@ Every GitHub Release includes **two packages** — pick whichever you prefer:
 
 | Package | Best For | Requirements | Antivirus Notes |
 |---|---|---|---|
-| **`PathfinderRelay-v2.1.1-beta-exe.zip`** | Quick plug-and-play (double-click `PathfinderRelay.exe`) | Windows 10/11 (Admin UAC) | Unsigned `.exe` may trigger SmartScreen / false positives |
-| **`PathfinderRelay-v2.1.1-beta-source.zip`** | Transparent open-source run (double-click `start.bat`) | Windows 10/11 + Python 3.9+ | **Zero** `.exe` AV false positives; 100% readable source |
+| **`PathfinderRelay-v2.2.1-beta-exe.zip`** | Quick plug-and-play (double-click `PathfinderRelay.exe`) | Windows 10/11 (Admin UAC) | Unsigned `.exe` may trigger SmartScreen / Smart App Control |
+| **`PathfinderRelay-v2.2.1-beta-source.zip`** | Transparent open-source run (`start.bat` or Win11 `run_no_exe.ps1`) | Windows 10/11 + Python 3.9+ | **Zero** `.exe` AV / Smart App Control blocks; 100% readable source |
 
 ---
 
-## Key Features (`v2.1.1-beta`)
+## Key Features (`v2.2.1-beta`)
 
-### 🗺️ Interactive HD Radar & Northeast Asia Cartography
-- **Dual-Mode HD World Map (`Route Trace` ↔ `Live FACEIT`)**: Switch between interactive GeoIP traceroute visualization (`VVO Main .35`, `VVO Alt .160`, `NSK .199`, or any **`Custom IP`**) and live `UDP 27015` FACEIT AC probe monitoring with heatmap glow, layer filters (`BAN` / `ALLOW` / `PASS`), and **`▶ Replay`** wave animation.
-- **Northeast Asia & Trans-Eurasian Cables (`Cables ▾`)**: Individual checkboxes + info cards (`i`) for **24 real official cables** across 3 groups (**Japan, Korea & Far East**, **China, Taiwan & SEA**, **Russia & Trans-Eurasian** — `RJCN`, `HSCS`, `RJK`, `KJCN`, `C2C`, `FNAL`, `NCP`, `TPE`, `EAC/APCN-2`, `APG/TSE-1`, `SJC`, `SJC2`, `ASE`, `ADC`, `JUPITER`, `JGA-North`, `CN-RU`, `Trans-Mongolian`, `TEA`, `TTK Eurasia`, `DREAM`, `Far East FOCL`, etc.) + 15 Cable Landing Stations & **`Focus Asia`** camera button.
+### 🗺️ Interactive HD Radar, 3D Globe & 24 Cables
+- **Dual-Mode HD World Map + Interactive `🌐 3D Globe Mode` (`Route Trace` ↔ `Live FACEIT`)**: Drag-to-rotate 3D globe with world continents, live 3D route trace arcs, scroll zoom, **`📡 Sweep`**, **Speed-of-Light Cable Pulse (`⚡`)**, **3-Route Compare Slots**, **`Fit` Zoom**, **Google Earth `.KML` Export**, and **`⏩ Time-Lapse`** wave replay.
+- **24 Official Cables + 15 CLS + 7 Major IXPs (`Cables ▾` / `IXPs`)**: Individual toggles + info cards (`i`) across 3 groups (**Japan, Korea & Far East**, **China, Taiwan & SEA**, **Russia & Trans-Eurasian** — `RJCN`, `HSCS`, `RJK`, `KJCN`, `C2C`, `FNAL`, `NCP`, `TPE`, `EAC/APCN-2`, `APG/TSE-1`, `SJC`, `SJC2`, `ASE`, `ADC`, `JUPITER`, `JGA-North`, `CN-RU`, `Trans-Mongolian`, `TEA`, `TTK Eurasia`, `DREAM`, `Far East FOCL`, etc.) plus `JPIX/BBIX`, `KINX`, `HKIX`, `Equinix SG`, `MSK-IX`, `DE-CIX`, and `Netnod`.
 - **Pro Map Tools**: 4 map styles (`Dark` / `Satellite` / `Topo` / `Offline Grid`), real-time **`🌗 Day/Night`** solar terminator, **`Rings`** (`25/50/100ms` fiber radius), **`Shift+Click` Fiber Ruler**, **Before/After Baseline Comparison**, **Async rDNS IATA POP Corrector**, **`@Tag` Watermark**, **HD PNG Export**, **`🎥 5s` WebM Clip Recorder**, and **Streamer `🔒 Privacy` Mode**.
 
-### 🛡️ Network Filter, Profiles & Safety
-- **DROP 100% / DELAY +1000ms + Strict Whitelist (`VDK / NSK only`)**: Push unwanted regions straight to `OUT_OF_BOUNDS` (`cqs: 0 / 100% loss`) or delay them live without restarting. **Strict Whitelist** auto-blocks any external UDP server outside your allowed cities (always protecting DNS `UDP 53` and `bypass_ips`).
-- **FACEIT AC Wave Tracker + ~10m Sync Countdown + Alerts**: Detects live `faceitservice.exe` (`UDP 27015`) waves locally, shows a ~10-minute CQS refresh countdown, and plays optional Web Audio chimes (`🔔`) + native Windows Toast notifications on **`SYNC: READY`**.
-- **1-Click Quick Profiles (`VDK Only` / `VDK + NSK` / `Monitor 0ms`)**, **Custom VDK/NSK Profiles**, and **Party Sync Code (`PF2-...`)** to sync settings with friends in 1 click.
-- **Make Vladivostok Ping 1ms (Multi-IP / CIDR + Probe Responder — ON by default)**: Built-in user-space UDP DNAT engine (`Delay` tab) supporting multiple target IPs and CIDR subnets (e.g. `5.101.218.31, 5.101.218.35` or `5.101.218.0/24`), per-destination NAT tracking, and selectable **`Probe (0x01->0x02)`** / **`Raw Echo`** local loopback responder with live `Out | In | Probes | RTT` counters.
-- **Advanced Engine Controls**: **Auto-Resume after PANIC** (`30/45/60m`), **Auto-Safe (`cs2.exe`)** with exit cooldown, **Ping Floor**, **NSK Soft Delay**, **Jitter/Loss Simulator**, **Dry-Run (Shadow Mode)**, **Optional Configurable Global Hotkeys** (OFF & empty by default, WinAPI `RegisterHotKey`), **WireGuard `/24` & `/22 (agg)` exporter**, **Config Backup/Import**, and **Clear GeoIP Cache**.
+### 🛡️ Network Filter, Smart DROP 95% (+1000ms) & Safety
+- **Smart `DROP 95% (+1000ms)` Default + Configurable Loss % (`1–100%`)**: Drops 95% of outbound probes to banned regions and delays the 1 surviving probe per wave by `+1000ms` (never double-dropping inbound replies). Forces FACEIT API to immediately overwrite stale `measured_at` cache with **~1,000+ ms ping + 95% loss + CQS 0 (`Out of bounds`)** on the very first AC wave. Quick presets (`90%` `95%` `98%` `99%` `100%`) + custom input right under the **DROP** button, plus **Strict Whitelist (`VDK / NSK only`)** and synchronous `UDP 27015` packet-#1 socket lookup.
+- **Make Vladivostok Ping 1ms (ON by default)**: Built-in user-space UDP DNAT responder (`Delay` tab) with **Custom Target Ping Slider (`1–60ms`) + Gaussian Humanize Curve**, **Auto-GeoIP City Matching (`Vladivostok` / `Novosibirsk` / `Both`)**, multi-IP / CIDR support, **Auto-Disable Timer (`15/30/60m`)**, **Shown vs Real Ping**, and 1-click **`⚡ Test`** verifier.
+- **FACEIT AC Wave Tracker + Instant Sync Countdown + Alerts**: Detects live `faceitservice.exe` (`UDP 27015`) waves locally, alerts right after the wave (+1 min buffer) with **4 Sound Packs**, optional **TTS Voice Announcer**, native Windows Toast, and optional masked **Discord / Telegram Webhooks** (OFF by default).
+- **Advanced Engine Controls**: **Per-City Custom Delay (`VDK / NSK / Both / Nothing`)**, **Lock Green IPs (`Whitelist Learn`)**, **1-Click Reload WinDivert**, **Config Auto-Backup + `↩ Undo`** (3 versions), **Auto-Resume after PANIC**, **Auto-Safe (`cs2.exe`)**, **Dry-Run (Shadow Mode)**, **Optional Global Hotkeys**, and **1-Click LAN Phone Control (QR)**.
 
-### 🩺 Diagnostics, Benchmarks & ISP Tools
-- **15-Packet CQS Stress Benchmark (`Bench`) + `800×420` Share Card PNG (`Card`)**: Computes FACEIT-like **CQS Score (0–100 / Grade S–D)**, Min/Avg/P95/Max/Jitter/Loss, Ping Distribution Histogram, and generates a shareable PNG card for X / Discord.
-- **Multi-Friend Party Ping Advisor**: 26 regions across Japan, Asia, Russia, CIS & Europe with editable ISP ping overrides and up to 4 friends (5-stack simulation).
-- **1-Click `Network Doctor` & Full Diagnostics Suite**: Checks Admin/WinDivert, GeoIP MMDB, DNS, **IPv6 Leak Guard**, **Wi-Fi vs Ethernet**, AC waves, and VVO route — plus **`DNS Race`**, **`MTU 1472`**, **`Bufferbloat`**, **`6-Region Ping Race`**, **`Flush DNS`**, **`Default Routes`**, **`AC Sockets`**, **`Full Audit`**, **Auto ISP/ASN**, **JP ISP Reference**, **JP ISP Ticket Templates (`NURO / NTT / au / SoftBank`)**, **ExitLag Khabarovsk Smart Reminder**, and **Opt-in HTML Health Report**.
+### 🩺 Diagnostics, Benchmarks & Win11 Support
+- **Live Session Ping & Jitter Chart**, **15-Packet CQS Stress Benchmark (`Bench`)**, **Interactive FACEIT CQS Simulator**, and **`1200×675` X/Twitter Share Win Card (`Card`)**.
+- **Pro Network Diagnostics**: **50-Packet UDP 27015 Burst Test**, **Binary-Search Path MTU Discovery**, **Active VPN/GPN Detector** (`ExitLag`, `GearUP`, `WARP`, `WireGuard`), **Auto ExitLag Node Recommender**, **Smart App Control & `WinDivert64.sys` Authenticode Check**, **`🛡️ Verify Safety (SHA-256 Proof)`**, **Multi-Friend Party Ping Advisor** (26 regions), and **JP ISP Ticket Templates**.
 
 ### ⚡ Streamer & Pro UX
-- **4 UI Themes (`Dark / FACEIT / Cyan / Sakura`)**, **`Mini-HUD` Mode**, **`Ctrl+K` Command Palette**, **Live Console Viewer + Search**, **Live PPS Graph & UDP Port Metadata**, **Transparent OBS Browser Source Overlay (`/obs?theme=dark|orange|cyan|sakura&compact=1`)**, **Local REST API Docs (`/api-docs`)**, **CSV/JSON Export**, **Autostart toggle**, **Hide/Show Console**, **`Auto-DL` Self-Updater**, **`--safe` flag**, and **Live RAM Monitor**.
+- **7 UI Themes** (`Dark / FACEIT / Cyan / Sakura / Light / Cyber / Matrix`), **Custom Glassmorphism Wallpaper**, **`320px` Desktop Widget Mode**, **`Mini-HUD`**, **`Ctrl+K` Command Palette**, **Transparent OBS Overlays (`/obs` & `/obs-radar`)**, **Local REST API Docs (`/api-docs`)**, **`run_no_exe.ps1`** (Win11 Smart-App-Control-free launcher), and **Live RAM / Uptime Monitor**.
 
 ---
 
@@ -393,11 +391,11 @@ PATHFINDER operates **purely at the Windows network layer (WFP / WinDivert)** �
 > Click **`Trace`** in the VVO status bar to open the **HD Route Radar** and see which country/hop is detouring your traffic. Either route **FACEIT** through **ExitLag** (`RU Khabarovsk` / `RU Vladivostok`) or copy a ready-made **ISP Ticket** in the Live tab.
 
 ### Quick Start
-1. **EXE version (`PathfinderRelay-v2.1.1-beta-exe.zip`)**:
+1. **EXE version (`PathfinderRelay-v2.2.1-beta-exe.zip`)**:
    - Extract the zip and run **`PathfinderRelay.exe`** (accept Administrator UAC).
    - The **PATHFINDER Web UI** opens automatically at `http://127.0.0.1:9090/`.
-2. **Source / `start.bat` version (`PathfinderRelay-v2.1.1-beta-source.zip`)**:
-   - Extract the zip and double-click **`start.bat`**.
+2. **Source / `start.bat` version (`PathfinderRelay-v2.2.1-beta-source.zip`)**:
+   - Extract the zip and double-click **`start.bat`** (or right-click **`run_no_exe.ps1` → Run with PowerShell** on fresh Windows 11 with Smart App Control enabled).
    - It automatically requests Admin UAC, installs `pydivert`, `geoip2`, `requests`, downloads `GeoLite2-City.mmdb` if missing, and opens the Web UI.
 
 ### CLI, OBS & Local API
@@ -423,7 +421,7 @@ python pc_ctl.py panic
 <p align="center">
   <img src="assets/demo-tokyo-live-faceit-ja.png" alt="PATHFINDER ライブ FACEIT 監視レーダー（東京デモ）" width="880" />
   <br />
-  <sub><b>ライブ FACEIT 監視レーダー:</b> FACEIT アンチチート（<code>UDP 27015</code>）の測定波を世界地図へリアルタイム描画。不要リージョンを <b>DROP 100%</b>（赤）で遮断しつつ、<b>ウラジオストクを 0ms 許可</b>（緑）で最優先化します。</sub>
+  <sub><b>ライブ FACEIT 監視レーダー:</b> FACEIT アンチチート（<code>UDP 27015</code>）の測定波を世界地図へリアルタイム描画。不要リージョンを <b>DROP 95% (+1000ms)</b>（赤）で確実に Out of bounds 化しつつ、<b>ウラジオストクを 0ms / 1ms</b>（緑）で最優先化します。</sub>
 </p>
 
 <p align="center">
@@ -735,14 +733,13 @@ PATHFINDER は **ExitLag・GearUP・Wireshark・Windows ファイアウォール
   - 外部・インターネット側へポートを公開することは**一切ありません**（Web UI は `127.0.0.1:9090` のローカル専用）。
   - 終了後にドライバーを残すことは**ありません**（`Ctrl+C` で即座にパケットを解放し、署名済み `WinDivert64.sys` を安全にアンロードします）。
 
-### 主な機能（`v2.1.1-beta`）
-- **Make Vladivostok Ping 1ms（複数IP / CIDR・プローブ応答モード対応・デフォルトON）**: Delayタブから複数IPやCIDR（例：`5.101.218.31, 5.101.218.35` / `5.101.218.0/24`）を指定でき、宛先ごとのNAT管理と **`Probe (0x01->0x02)`** / **`Raw Echo`** 切替、`Out | In | Probes | RTT` 統計に対応。
-- **厳格ホワイトリスト（VDK / NSK のみ）＆ 1クリックプロファイル / `PF2` 同期コード**: 許可都市以外の全 UDP を自動遮断。`VDK Only` / `VDK + NSK` / `Monitor 0ms` をワンクリック切替でき、フレンドと同期コードで設定を揃えることも可能です。
-- **FACEIT AC 検出＆反映カウントダウン + 音声／Windows 通知**: `faceitservice.exe` の測定波（UDP 27015）を自動検知し、反映目安（約10分）と `SYNC: READY` 通知を表示します。
-- **フルスクリーン HD レーダー ＆ 主要24本の海底・陸上光ケーブル表示**: `Route Trace` と `Live FACEIT` を切替可能。日本・韓国・中国・台湾・SEA・モンゴル・ロシア〜欧州を結ぶ主要24ケーブル（`RJCN` / `HSCS` / `RJK` / `KJCN` / `SJC2` / `ASE` / `ADC` / `TEA` / `TTK Eurasia` 等）の3グループ個別表示、15カ所の CLS、`Focus Asia`、昼夜ライン、配信者向け **`🔒 Privacy`** モードを搭載。
-- **15パケット CQS ストレステスト（`Bench`）＆ `Share Card PNG`（`Card`）**: VVO / NSK の CQS スコア（S〜D）を計測し、X / Discord 共有用の `800×420` カード画像を1クリック生成。
-- **充実の回線診断 ＆ 日本ISPサポート**: `Network Doctor`（IPv6・Wi-Fi 検出含む）、`DNS Race`、`MTU 1472`、`Bufferbloat`、`6リージョン比較`、最大5人対応の **パーティPing診断**、主要日本ISP（NURO光 / NTT / auひかり / SoftBank光）向け問い合わせテンプレート、ExitLag ハバロフスク経路リマインダーを搭載。
-- **配信者・上級者向け機能**: 4種のUIテーマ、`Mini-HUD`、`Ctrl+K` コマンドパレット、透明 **OBS オーバーレイ (`/obs`)**、オプションのグローバルホットキー（デフォルトOFF）。
+### 主な機能（`v2.2.1-beta`）
+- **新デフォルト `DROP 95% (+1000ms)` & Drop Loss %（`1〜100%`）変更UI**: 不要リージョンの送信パケットを 95% 確実にドロップし、波ごとに通過する 1 パケットに `+1000ms` の遅延を付与（戻りのパケットは二重ドロップしません）。FACEIT API の古いキャッシュ（`measured_at`）を最初の 1 波で確実に **Ping 1,000ms 超 / Loss 95% / CQS 0 (`Out of bounds`)** で上書きします。`90% / 95% / 98% / 99% / 100%` のワンクリック切替にも対応。
+- **Make Vladivostok Ping 1ms（デフォルトON）**: 目標Pingスライダー（`1〜60ms`）・ガウス揺らぎ（Humanize）・GeoIP都市自動マッチ（VDK/NSK）・複数IP/CIDR・自動オフタイマー・`⚡ Test` 疎通テストに対応。
+- **厳格ホワイトリスト（VDK / NSK のみ）＆ 1クリックプロファイル / `PF2` 同期コード**: 許可都市以外の全 UDP を自動遮断（新規 `UDP 27015` ソケットの 1 パケット目漏れ対策済み）。`VDK Only` / `VDK + NSK` / `Monitor 0ms` をワンクリック切替でき、フレンドと設定を同期可能。
+- **3D 地球儀 ＆ フルスクリーン HD レーダー（主要24ケーブル + 7 IXP）**: ドラッグ回転対応の `🌐 3D` 地球儀、`Route Trace` / `Live FACEIT`、`📡 Sweep`、光速パルス計算、3ルート比較スロット、`.KML` 出力、`⏩ Time-Lapse`、配信者向け **`🔒 Privacy`** モードを搭載。
+- **診断 & Win11 Smart App Control 対応**: 50連UDPバースト損失テスト、Path MTU 自動探索、VPN/ExitLag 自動検出、`🛡️ Verify Safety`（SHA-256・`WinDivert64.sys` 署名検証）、`1200×675` Share Win Card、Windows 11 でもブロックされず公式Pythonで起動できる `run_no_exe.ps1` を同梱。
+- **配信者・上級者向け機能**: 全7テーマ（Light/Cyber/Matrix追加）、壁紙グラスモーフィズム、`320px` ウィジェット、4種の効果音パック、TTS 音声通知、透明 **OBS オーバーレイ (`/obs`, `/obs-radar`)**、1クリックスマホ操作（LAN QR）、マスク表示対応の Discord / Telegram 通知（デフォルトOFF）。
 
 > [!TIP]
 > **マッチ中の終了は任意（必須ではありません）。** `cs2.exe` の通信は自動で `0ms` バイパスされるため、起動したままでも試合に影響しません。気になる場合は `Ctrl+C`、`緊急リセット (PANIC 0ms)`、プロセスタブの **Auto-Safe (`cs2.exe`)**、またはオプションのグローバルホットキーで一時停止できます。
@@ -752,11 +749,11 @@ PATHFINDER は **ExitLag・GearUP・Wireshark・Windows ファイアウォール
 > ルールを変更した後はアンチチートを1回再起動し、上部の **FACEIT AC 検出済み** 表示と **反映カウントダウン（5〜10分）** を待ってからページを更新してください。
 
 ### クイックスタート
-1. **EXE 版（`PathfinderRelay-v2.1.1-beta-exe.zip`）**:
+1. **EXE 版（`PathfinderRelay-v2.2.1-beta-exe.zip`）**:
    - 解凍して **`PathfinderRelay.exe`** を実行します（管理者権限の確認で「はい」）。
    - 自動的にブラウザで **PATHFINDER Web UI**（`http://127.0.0.1:9090/`）が開きます。
-2. **`start.bat`（ソース）版（`PathfinderRelay-v2.1.1-beta-source.zip`）**:
-   - Python 3.9+ が入っていれば **`start.bat`** をダブルクリックするだけです（管理者権限取得・パッケージ導入・`GeoLite2-City.mmdb` 取得・UI 起動まで自動）。
+2. **`start.bat`（ソース）版（`PathfinderRelay-v2.2.1-beta-source.zip`）**:
+   - Python 3.9+ が入っていれば **`start.bat`** をダブルクリックするだけです（Smart App Control が有効な Windows 11 では **`run_no_exe.ps1`** を右クリック →「PowerShell で実行」でブロックなし起動）。
 
 ---
 
