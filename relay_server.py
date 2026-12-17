@@ -127,7 +127,7 @@ def is_private_or_special_ipv4(ip_str: str) -> bool:
     return False
 
 
-APP_VERSION = "2.2.2-beta"
+APP_VERSION = "2.2.3-beta"
 
 
 def _norm_geo_name(name: str) -> str:
@@ -3390,17 +3390,23 @@ def _parse_version_tuple(tag: str) -> Tuple[int, ...]:
 
 
 class UpdateChecker:
-    """Non-blocking background GitHub Releases update checker."""
+    """Non-blocking background GitHub Releases update checker & self-updater."""
 
     def __init__(self, updater_cfg: Dict[str, Any]) -> None:
         self.enabled = bool(updater_cfg.get("enabled", True))
+        self.auto_apply = bool(updater_cfg.get("auto_apply", False))
         self.github_repo = str(
             updater_cfg.get("github_repo", "zloybik/Only-Vladivostok-Server-Faceit-V2")
         ).strip()
         self.timeout_sec = float(updater_cfg.get("timeout_sec", 5.0))
         self._lock = threading.Lock()
+        self._apply_lock = threading.Lock()
+        self._shutdown_cb: Optional[Callable[[], None]] = None
+        pkg_kind = "exe" if getattr(sys, "frozen", False) else "source"
         self._state: Dict[str, Any] = {
             "enabled": self.enabled,
+            "auto_apply": self.auto_apply,
+            "package_kind": pkg_kind,
             "current_version": APP_VERSION,
             "github_repo": self.github_repo,
             "repo_url": f"https://github.com/{self.github_repo}" if self.github_repo else "",
@@ -3409,9 +3415,19 @@ class UpdateChecker:
             "latest_version": "",
             "release_url": "",
             "download_url": "",
+            "exe_download_url": "",
+            "source_download_url": "",
+            "applying": False,
+            "apply_status": "",
         }
-        if self.enabled and self.github_repo:
-            self.trigger_check()
+
+    def set_shutdown_callback(self, cb: Callable[[], None]) -> None:
+        self._shutdown_cb = cb
+
+    def set_auto_apply(self, enabled: bool) -> None:
+        with self._lock:
+            self.auto_apply = bool(enabled)
+            self._state["auto_apply"] = self.auto_apply
 
     def trigger_check(self) -> None:
         if not self.enabled or not self.github_repo:
@@ -3435,6 +3451,168 @@ class UpdateChecker:
                 )
         except urllib.error.HTTPError as he:
             return he.code, None
+
+    def _download_file(self, url: str, dest_path: str) -> Tuple[bool, str]:
+        headers = {"User-Agent": f"PathfinderRelay/{APP_VERSION}"}
+        try:
+            if requests is not None:
+                with requests.get(url, headers=headers, timeout=90.0, stream=True) as resp:
+                    if resp.status_code != 200:
+                        return False, f"HTTP {resp.status_code}"
+                    with open(dest_path, "wb") as fh:
+                        for chunk in resp.iter_content(chunk_size=65536):
+                            if chunk:
+                                fh.write(chunk)
+                return True, ""
+            import urllib.request
+
+            req = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(req, timeout=90.0) as resp:
+                if resp.status != 200:
+                    return False, f"HTTP {resp.status}"
+                with open(dest_path, "wb") as fh:
+                    while True:
+                        buf = resp.read(65536)
+                        if not buf:
+                            break
+                        fh.write(buf)
+            return True, ""
+        except Exception as exc:
+            return False, str(exc)
+
+    def apply_update(self) -> Dict[str, Any]:
+        """Download matching release ZIP, verify, extract (preserving config.json), stage updater & restart."""
+        import shutil
+        import tempfile
+        import zipfile
+
+        if os.name != "nt":
+            return {"ok": False, "message": "Auto-update is only supported on Windows"}
+        if not self._apply_lock.acquire(blocking=False):
+            return {"ok": False, "message": "Update is already in progress"}
+
+        try:
+            with self._lock:
+                dl_url = str(self._state.get("download_url") or "")
+                latest_ver = str(self._state.get("latest_version") or "latest")
+                pkg_kind = str(self._state.get("package_kind") or "source")
+                self._state["applying"] = True
+                self._state["apply_status"] = f"Downloading {latest_ver} ({pkg_kind})..."
+
+            if not dl_url or not dl_url.lower().endswith(".zip"):
+                return {
+                    "ok": False,
+                    "message": "No downloadable .zip asset found in the latest GitHub Release",
+                }
+
+            app_dir = os.path.abspath(get_app_dir())
+            pid = os.getpid()
+            stage_root = os.path.join(tempfile.gettempdir(), f"pf_update_{pid}")
+            shutil.rmtree(stage_root, ignore_errors=True)
+            os.makedirs(stage_root, exist_ok=True)
+            zip_path = os.path.join(stage_root, "update.zip")
+            extract_dir = os.path.join(stage_root, "extracted")
+            os.makedirs(extract_dir, exist_ok=True)
+
+            ok, err = self._download_file(dl_url, zip_path)
+            if not ok:
+                shutil.rmtree(stage_root, ignore_errors=True)
+                return {"ok": False, "message": f"Download failed: {err}"}
+
+            with self._lock:
+                self._state["apply_status"] = "Verifying & extracting archive..."
+
+            try:
+                with zipfile.ZipFile(zip_path, "r") as zf:
+                    bad = zf.testzip()
+                    if bad is not None:
+                        raise ValueError(f"Corrupt ZIP member: {bad}")
+                    for member in zf.infolist():
+                        norm = os.path.normpath(member.filename)
+                        if norm.startswith("..") or os.path.isabs(norm):
+                            raise ValueError(f"Unsafe ZIP path: {member.filename}")
+                    zf.extractall(extract_dir)
+            except Exception as exc:
+                shutil.rmtree(stage_root, ignore_errors=True)
+                return {"ok": False, "message": f"Invalid archive: {exc}"}
+
+            # Unwrap single top-level folder if present
+            src_dir = extract_dir
+            entries = [e for e in os.listdir(extract_dir) if e != "__MACOSX"]
+            if len(entries) == 1 and os.path.isdir(os.path.join(extract_dir, entries[0])):
+                candidate = os.path.join(extract_dir, entries[0])
+                if os.path.exists(os.path.join(candidate, "relay_server.py")) or os.path.exists(
+                    os.path.join(candidate, "PathfinderRelay.exe")
+                ):
+                    src_dir = candidate
+
+            # Always preserve the user's existing config.json (webhooks, profiles, rules)
+            if os.path.exists(os.path.join(app_dir, "config.json")):
+                staged_cfg = os.path.join(src_dir, "config.json")
+                if os.path.exists(staged_cfg):
+                    try:
+                        os.remove(staged_cfg)
+                    except OSError:
+                        pass
+
+            if getattr(sys, "frozen", False):
+                restart_cmd = f'start "" "{sys.executable}"'
+            else:
+                entry_py = os.path.join(app_dir, "relay_server.py")
+                restart_cmd = f'start "" "{sys.executable}" "{entry_py}"'
+
+            bat_path = os.path.join(tempfile.gettempdir(), f"pf_apply_update_{pid}.bat")
+            bat_content = (
+                "@echo off\r\n"
+                "chcp 65001 >nul\r\n"
+                "title PATHFINDER Auto-Updater\r\n"
+                f"echo Updating PATHFINDER to {latest_ver}...\r\n"
+                ":wait_loop\r\n"
+                f'tasklist /FI "PID eq {pid}" 2>nul | find "{pid}" >nul\r\n'
+                "if not errorlevel 1 (\r\n"
+                "    timeout /t 1 /nobreak >nul\r\n"
+                "    goto wait_loop\r\n"
+                ")\r\n"
+                "timeout /t 1 /nobreak >nul\r\n"
+                f'xcopy /E /Y /I /Q "{src_dir}\\*" "{app_dir}\\" >nul\r\n'
+                f'cd /d "{app_dir}"\r\n'
+                f"{restart_cmd}\r\n"
+                f'rmdir /S /Q "{stage_root}" >nul 2>&1\r\n'
+                'del "%~f0" >nul 2>&1\r\n'
+            )
+            with open(bat_path, "w", encoding="utf-8") as fh:
+                fh.write(bat_content)
+
+            with self._lock:
+                self._state["apply_status"] = f"Applying {latest_ver} & restarting..."
+
+            creation_flags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0x00000010)
+            subprocess.Popen(
+                ["cmd.exe", "/c", bat_path],
+                creationflags=creation_flags,
+                close_fds=True,
+            )
+
+            def _delayed_exit() -> None:
+                time.sleep(1.2)
+                try:
+                    if self._shutdown_cb is not None:
+                        self._shutdown_cb()
+                except Exception:
+                    pass
+                os._exit(0)
+
+            threading.Thread(target=_delayed_exit, name="self-update-exit", daemon=True).start()
+            return {
+                "ok": True,
+                "restarting": True,
+                "version": latest_ver,
+                "package_kind": pkg_kind,
+            }
+        finally:
+            with self._lock:
+                self._state["applying"] = False
+            self._apply_lock.release()
 
     def _check_worker(self) -> None:
         headers = {
@@ -3470,20 +3648,37 @@ class UpdateChecker:
                 data.get("html_url")
                 or f"https://github.com/{self.github_repo}/releases/latest"
             )
-            dl_url = html_url
+            exe_url = ""
+            src_url = ""
+            any_zip = ""
             for asset in data.get("assets", []) or []:
                 aname = str(asset.get("name", "")).lower()
-                if aname.endswith(".zip") or aname.endswith(".exe"):
-                    dl_url = str(asset.get("browser_download_url") or html_url)
-                    break
+                burl = str(asset.get("browser_download_url") or "")
+                if not burl:
+                    continue
+                if aname.endswith("-exe.zip") or aname.endswith(".exe"):
+                    exe_url = burl
+                elif aname.endswith("-source.zip"):
+                    src_url = burl
+                if aname.endswith(".zip") and not any_zip:
+                    any_zip = burl
+
+            is_frozen = bool(getattr(sys, "frozen", False))
+            if is_frozen:
+                dl_url = exe_url or any_zip or html_url
+            else:
+                dl_url = src_url or any_zip or html_url
 
             is_newer = _parse_version_tuple(tag) > _parse_version_tuple(APP_VERSION)
             with self._lock:
                 self._state["latest_version"] = tag
                 self._state["release_url"] = html_url
                 self._state["download_url"] = dl_url
+                self._state["exe_download_url"] = exe_url
+                self._state["source_download_url"] = src_url
                 self._state["update_available"] = is_newer
                 self._state["status"] = "update_available" if is_newer else "up_to_date"
+                should_auto = is_newer and self.auto_apply
 
             if is_newer:
                 print(
@@ -3492,6 +3687,20 @@ class UpdateChecker:
                     f"{Ansi.CYAN}{html_url}{Ansi.RESET}\n",
                     flush=True,
                 )
+                if should_auto:
+                    app_dir = os.path.abspath(get_app_dir())
+                    if os.path.isdir(os.path.join(app_dir, ".git")):
+                        log.info(
+                            "Auto-update skipped inside git dev repo (use Web UI 'Update & Restart' button to apply)."
+                        )
+                    else:
+                        print(
+                            f"{Ansi.BOLD}{Ansi.GREEN}AUTO-UPDATING to {tag}...{Ansi.RESET}\n",
+                            flush=True,
+                        )
+                        res = self.apply_update()
+                        if not res.get("ok"):
+                            log.warning("Auto-update failed: %s", res.get("message"))
         except Exception:
             with self._lock:
                 self._state["status"] = "offline"
@@ -5642,27 +5851,23 @@ def make_control_handler(
                         engine.save_to_disk()
                     self._send_json(200, {"ok": True, "new_token_saved": True})
                 elif path == "/self-update":
-                    upd = updater.snapshot()
-                    dl_url = upd.get("download_url") or upd.get("release_url")
-                    if not dl_url or requests is None:
-                        self._send_json(200, {"ok": False, "message": "No update download URL available"})
-                    else:
-                        out_dir = resolve_local_path("update_download")
-                        os.makedirs(out_dir, exist_ok=True)
-                        fname = os.path.basename(urlparse(dl_url).path) or "PathfinderRelay-update.zip"
-                        dest = os.path.join(out_dir, fname)
-                        r = requests.get(dl_url, timeout=30.0)
-                        if r.status_code == 200:
-                            with open(dest, "wb") as fh:
-                                fh.write(r.content)
-                            if os.name == "nt":
-                                try:
-                                    os.startfile(out_dir)  # type: ignore[attr-defined]
-                                except Exception:
-                                    pass
-                            self._send_json(200, {"ok": True, "saved_to": dest})
-                        else:
-                            self._send_json(200, {"ok": False, "message": f"HTTP {r.status_code}"})
+                    res = updater.apply_update()
+                    self._send_json(200, res)
+                elif path == "/updater":
+                    auto_apply = bool(payload.get("auto_apply", False))
+                    updater.set_auto_apply(auto_apply)
+                    ucfg = engine.config.setdefault("updater", {})
+                    ucfg["auto_apply"] = auto_apply
+                    if payload.get("save", True):
+                        engine.save_to_disk()
+                    self._send_json(
+                        200,
+                        {
+                            "ok": True,
+                            "updater": updater.snapshot(),
+                            "status": self._full_status(engine.status_snapshot()),
+                        },
+                    )
                 elif path == "/update-geoip":
                     started = interceptor.resolver.update_mmdb_async()
                     self._send_json(
@@ -5722,6 +5927,23 @@ def run_server(
         engine.config, engine, interceptor.socket_mapper, engine.save_to_disk
     )
     hotkeys = GlobalHotkeyManager(engine.config, engine, engine.save_to_disk)
+
+    def _graceful_update_shutdown() -> None:
+        try:
+            hotkeys.stop()
+        except Exception:
+            pass
+        try:
+            local_redirector.stop()
+        except Exception:
+            pass
+        try:
+            interceptor.stop()
+        except Exception:
+            pass
+
+    updater.set_shutdown_callback(_graceful_update_shutdown)
+    updater.trigger_check()
 
     handler_cls = make_control_handler(
         engine,

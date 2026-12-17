@@ -97,7 +97,8 @@ echo.
 echo [3/5] Packaging EXE + Source ZIP archives (sanitizing personal webhooks)...
 set "OUT_APP=!BUILD_DIST!\PathfinderRelay"
 set "CLEAN_CFG=release_build\config_clean.json"
-"%PY_EXE%" -c "import json; d=json.load(open('config.json','r',encoding='utf-8-sig')); w=d.setdefault('webhook',{}); w['enabled']=False; w['discord_url']=''; w['telegram_token']=''; w['telegram_chat_id']=''; open(r'!CLEAN_CFG!','w',encoding='utf-8').write(json.dumps(d,indent=2,ensure_ascii=False)+'\n')"
+"%GIT_EXE%" show HEAD:config.json > "!CLEAN_CFG!"
+"%PY_EXE%" -c "import json; d=json.load(open(r'!CLEAN_CFG!','r',encoding='utf-8-sig')); w=d.setdefault('webhook',{}); w['enabled']=False; w['discord_url']=''; w['telegram_token']=''; w['telegram_chat_id']=''; open(r'!CLEAN_CFG!','w',encoding='utf-8').write(json.dumps(d,indent=2,ensure_ascii=False)+'\n')"
 copy /y "!CLEAN_CFG!" "!OUT_APP!\config.json" >nul
 copy /y "ui.html" "!OUT_APP!\ui.html" >nul
 copy /y "pathfinder-upper.png" "!OUT_APP!\pathfinder-upper.png" >nul

@@ -1351,7 +1351,7 @@
         <img src="/pathfinder-upper.png" alt="Pathfinder" />
         <div class="header-text" style="min-width:0;">
           <h1>PATHFINDER</h1>
-          <p style="white-space:nowrap;">RELAY v2.2.2-beta <span id="vpnBadge" style="display:none;color:#38bdf8;font-weight:700;"></span></p>
+          <p style="white-space:nowrap;">RELAY v2.2.3-beta <span id="vpnBadge" style="display:none;color:#38bdf8;font-weight:700;"></span></p>
         </div>
       </div>
       <div class="header-controls" style="flex-shrink:0;gap:4px;">
@@ -1399,8 +1399,8 @@
     <div id="updateBanner" class="update-banner">
       <span id="updateText">Update available</span>
       <div style="display:flex; gap:5px; align-items:center;">
-        <button type="button" class="mini-btn" style="color:#111; background:#86efac; border-color:#4ade80;" onclick="runSelfUpdate()">Auto-DL</button>
-        <a id="updateLink" class="update-link" href="#" target="_blank" rel="noopener">Download</a>
+        <button type="button" id="btnSelfUpdate" class="mini-btn" style="color:#111; background:#86efac; border-color:#4ade80; font-weight:700;" onclick="runSelfUpdate()">Update &amp; Restart</button>
+        <a id="updateLink" class="update-link" href="#" target="_blank" rel="noopener">Manual</a>
       </div>
     </div>
 
@@ -1945,6 +1945,16 @@
             <span class="slider"></span>
           </label>
         </div>
+        <div class="row" style="border-top:1px solid #252525; padding-top:8px;">
+          <div class="row-info">
+            <div class="row-title">Auto-Update on Launch</div>
+            <div class="row-sub">Auto-download, install &amp; restart on new GitHub release (keeps config.json)</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="autoUpdateSwitch" onchange="toggleAutoUpdate(this.checked)" />
+            <span class="slider"></span>
+          </label>
+        </div>
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:5px;">
           <button type="button" class="btn btn-sm" onclick="toggleConsoleVis()">Hide/Show Console</button>
           <button type="button" class="btn btn-sm" onclick="restartWindivert()">🔄 Reload WinDivert</button>
@@ -2099,7 +2109,7 @@
         <button type="button" id="btnDoctor" class="mini-btn" style="color:#4ade80; border-color:#23542f;" title="Run 1-click Network Doctor self-check" onclick="runNetworkDoctor()">Doctor</button>
         <button type="button" id="btnCopyDebug" class="mini-btn" title="Copy diagnostic report for bug reports" onclick="copyDebugInfo()">Debug</button>
       </div>
-      <a id="footerRepo" href="https://github.com/zloybik/Only-Vladivostok-Server-Faceit-V2" target="_blank" rel="noopener">v2.2.2-beta | GitHub</a>
+      <a id="footerRepo" href="https://github.com/zloybik/Only-Vladivostok-Server-Faceit-V2" target="_blank" rel="noopener">v2.2.3-beta | GitHub</a>
       <span id="footerUptime" style="color:#666;"></span>
     </div>
   </div>
@@ -3082,13 +3092,15 @@
       }
 
       const upd = st.update || {};
+      const auSw = document.getElementById("autoUpdateSwitch");
+      if (auSw) auSw.checked = !!upd.auto_apply;
       const uBanner = document.getElementById("updateBanner");
       if (upd.update_available && upd.latest_version) {
         uBanner.classList.add("show");
         document.getElementById("updateText").textContent = `${t.updateAvail}: ${upd.latest_version}`;
         const uLink = document.getElementById("updateLink");
-        uLink.href = upd.download_url || upd.release_url || "#";
-        uLink.textContent = t.updateBtn;
+        uLink.href = upd.release_url || upd.download_url || "#";
+        uLink.textContent = "GitHub";
       } else {
         uBanner.classList.remove("show");
       }
@@ -6972,12 +6984,39 @@
       showToast("Sent Windows notification");
     }
 
+    async function toggleAutoUpdate(enabled) {
+      const res = await api("POST", "/updater", { auto_apply: !!enabled, save: true });
+      if (res && res.status) render(res.status);
+      showToast(enabled ? "Auto-Update on Launch: ON" : "Auto-Update on Launch: OFF");
+    }
+
     async function runSelfUpdate() {
-      showToast("Downloading latest release ZIP...");
+      const btn = document.getElementById("btnSelfUpdate");
+      if (btn) { btn.disabled = true; btn.textContent = "Updating..."; }
+      showToast("Downloading & installing latest release...");
       try {
         const res = await api("POST", "/self-update", {});
-        showToast(res.ok ? "Downloaded update & opened folder!" : ("Update failed: " + (res.message || "error")));
+        if (res && res.ok && res.restarting) {
+          showToast(`Updating to ${res.version || "latest"} & restarting...`);
+          // Poll until the newly started version comes back online, then reload UI
+          let tries = 0;
+          const poll = setInterval(async () => {
+            tries++;
+            if (tries > 40) { clearInterval(poll); return; }
+            try {
+              const r = await fetch("/status", { cache: "no-store" });
+              if (r.ok) {
+                clearInterval(poll);
+                location.reload();
+              }
+            } catch (_) {}
+          }, 1200);
+        } else {
+          if (btn) { btn.disabled = false; btn.textContent = "Update & Restart"; }
+          showToast("Update failed: " + ((res && res.message) || "error"));
+        }
       } catch (e) {
+        if (btn) { btn.disabled = false; btn.textContent = "Update & Restart"; }
         showToast("Update error: " + e.message);
       }
     }
@@ -7651,7 +7690,7 @@
       ctx.fillStyle = g; ctx.fillRect(0, 0, 1200, 675);
       ctx.strokeStyle = "#22c55e"; ctx.lineWidth = 4; ctx.strokeRect(24, 24, 1152, 627);
       ctx.fillStyle = "#4ade80"; ctx.font = "bold 44px monospace";
-      ctx.fillText("PATHFINDER v2.2.2-beta // VLADIVOSTOK", 64, 110);
+      ctx.fillText("PATHFINDER v2.2.3-beta // VLADIVOSTOK", 64, 110);
       const shown = lr.enabled ? (lr.target_ping_ms > 0 ? `${lr.target_ping_ms}ms` : "1ms") : (vp.ping_ms != null ? `${vp.ping_ms}ms` : "--");
       ctx.fillStyle = "#ffffff"; ctx.font = "bold 160px monospace";
       ctx.fillText(shown, 64, 330);
