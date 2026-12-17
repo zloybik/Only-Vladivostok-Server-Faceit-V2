@@ -127,7 +127,7 @@ def is_private_or_special_ipv4(ip_str: str) -> bool:
     return False
 
 
-APP_VERSION = "2.2.1-beta"
+APP_VERSION = "2.2.2-beta"
 
 
 def _norm_geo_name(name: str) -> str:
@@ -1563,6 +1563,22 @@ class PolicyEngine:
 
             return 0, "pass", "PASS 0 ms"
 
+    def is_geo_city_banned(self, geo: Optional[GeoInfo]) -> bool:
+        """Return True if this GeoIP city is currently banned by PolicyEngine."""
+        if geo is None or not geo.city:
+            return False
+        city_l = _norm_geo_name(geo.city)
+        with self._lock:
+            if not self.global_enabled:
+                return False
+            if city_l in self.bypass_cities:
+                return False
+            if city_l in self.delayed_cities:
+                return True
+            if self.strict_whitelist:
+                return True
+            return False
+
     def packet_delay_sec(self, total_delay_ms: int, is_outbound: bool) -> float:
         if total_delay_ms <= 0:
             return 0.0
@@ -2242,6 +2258,7 @@ class LocalUdpRedirector:
         self._stop_event = threading.Event()
         self._inject_fn: Optional[Callable[[bytes, Any], None]] = None
         self._geoip_fn: Optional[Callable[[str], Optional[GeoInfo]]] = None
+        self._is_banned_fn: Optional[Callable[[Optional[GeoInfo]], bool]] = None
 
         self.enabled: bool = True
         self.target_ip: str = "5.101.218.31"
@@ -2283,6 +2300,9 @@ class LocalUdpRedirector:
 
     def set_geoip_fn(self, fn: Callable[[str], Optional[GeoInfo]]) -> None:
         self._geoip_fn = fn
+
+    def set_is_banned_fn(self, fn: Callable[[Optional[GeoInfo]], bool]) -> None:
+        self._is_banned_fn = fn
 
     @staticmethod
     def _parse_target_specs(
@@ -2333,6 +2353,11 @@ class LocalUdpRedirector:
         return specs, exact_ips, nets
 
     def _matches_target_ip(self, remote_ip: str) -> bool:
+        geo = self._geoip_fn(remote_ip) if self._geoip_fn is not None else None
+        # Never spoof 1ms for a city that is currently banned on the Servers tab
+        # (e.g. when Allow Novosibirsk is OFF / VDK Only is selected).
+        if self._is_banned_fn is not None and self._is_banned_fn(geo):
+            return False
         if remote_ip in self._exact_ips:
             return True
         if self._target_nets:
@@ -2343,9 +2368,8 @@ class LocalUdpRedirector:
             for net in self._target_nets:
                 if ip_obj in net:
                     return True
-        if self._auto_geoip_cities_l and self._geoip_fn is not None:
-            geo = self._geoip_fn(remote_ip)
-            if geo is not None and geo.city and geo.city.strip().lower() in self._auto_geoip_cities_l:
+        if self._auto_geoip_cities_l and geo is not None:
+            if geo.city and geo.city.strip().lower() in self._auto_geoip_cities_l:
                 return True
         return False
 
@@ -2796,6 +2820,7 @@ class WinDivertInterceptor:
         if self.local_redirector is not None:
             self.local_redirector.set_inject_fn(self.inject_raw_inbound)
             self.local_redirector.set_geoip_fn(self.resolver.lookup)
+            self.local_redirector.set_is_banned_fn(self.engine.is_geo_city_banned)
         self._session_start_ts: float = time.monotonic()
         self._known_ips_at_start: Set[str] = set()
         for _rk, _rv in (config.get("discovered_regions", {}) or {}).items():
