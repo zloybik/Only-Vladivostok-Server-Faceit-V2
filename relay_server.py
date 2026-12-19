@@ -127,7 +127,7 @@ def is_private_or_special_ipv4(ip_str: str) -> bool:
     return False
 
 
-APP_VERSION = "2.2.3-beta"
+APP_VERSION = "2.2.4-beta"
 
 
 def _norm_geo_name(name: str) -> str:
@@ -252,6 +252,43 @@ class _CacheEntry:
 
 class GeoIPResolver:
     """Offline MaxMind .mmdb resolver with HTTP city-enrichment fallback, rate limiting, and persistent cache."""
+
+    # Known FACEIT server subnets that MaxMind GeoLite2-City mislabels (e.g. RS-CASTLES NSK -> Moscow).
+    _SUBNET_OVERRIDES: List[Tuple[ipaddress.IPv4Network, GeoInfo]] = [
+        (
+            ipaddress.IPv4Network("152.89.199.0/24"),
+            GeoInfo(
+                country="Russia",
+                city="Novosibirsk",
+                source="override",
+                is_positive=True,
+                lat=55.0411,
+                lon=82.9344,
+            ),
+        ),
+        (
+            ipaddress.IPv4Network("146.185.199.0/24"),
+            GeoInfo(
+                country="Russia",
+                city="Novosibirsk",
+                source="override",
+                is_positive=True,
+                lat=55.0411,
+                lon=82.9344,
+            ),
+        ),
+        (
+            ipaddress.IPv4Network("5.101.218.0/24"),
+            GeoInfo(
+                country="Russia",
+                city="Vladivostok",
+                source="override",
+                is_positive=True,
+                lat=43.1056,
+                lon=131.8735,
+            ),
+        ),
+    ]
 
     def __init__(self, geo_cfg: Dict[str, Any]) -> None:
         raw_mmdb = str(geo_cfg.get("mmdb_path", "GeoLite2-City.mmdb"))
@@ -581,6 +618,15 @@ class GeoIPResolver:
         ip_str: str,
         on_async_resolved: Optional[Callable[[str, GeoInfo], None]] = None,
     ) -> Optional[GeoInfo]:
+        # 0. Authoritative subnet overrides for mislabeled FACEIT pools (always wins over mmdb/cache).
+        try:
+            ip_obj = ipaddress.IPv4Address(ip_str)
+            for net, ov_info in self._SUBNET_OVERRIDES:
+                if ip_obj in net:
+                    return ov_info
+        except ValueError:
+            pass
+
         now = time.monotonic()
         with self._lock:
             entry = self._cache.get(ip_str)

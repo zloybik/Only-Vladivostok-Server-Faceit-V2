@@ -1,13 +1,13 @@
 <div align="center">
   <img src="pathfinder-upper.png" alt="PATHFINDER" width="96" />
-  <h1>PATHFINDER — WinDivert GeoIP Relay v2.2.3-beta</h1>
+  <h1>PATHFINDER — WinDivert GeoIP Relay v2.2.4-beta</h1>
   <p>
     <strong>Transparent Windows GeoIP server filter, Live FACEIT Radar &amp; Northeast Asia Route Diagnostics (JA / EN Web UI)</strong><br />
     <sub>Prioritize Vladivostok / Novosibirsk at 0 ms, drop or delay unwanted regions, visualize real ISP routes &amp; subsea cables in HD.</sub>
   </p>
   <p>
     <img src="https://img.shields.io/badge/status-BETA%20TEST-f59e0b?style=for-the-badge" alt="Beta Status" />
-    <img src="https://img.shields.io/badge/version-v2.2.3--beta-22c55e?style=for-the-badge" alt="Version" />
+    <img src="https://img.shields.io/badge/version-v2.2.4--beta-22c55e?style=for-the-badge" alt="Version" />
     <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-3b82f6?style=for-the-badge" alt="Windows" />
     <img src="https://img.shields.io/badge/UI-JA%20%2F%20EN-111111?style=for-the-badge" alt="JA / EN UI" />
   </p>
@@ -38,8 +38,8 @@
 
 > [!WARNING]
 > **BETA TEST NOTICE / ベータテスト中**
-> This tool is currently in **public beta (`v2.2.3-beta`)**. If you find any bugs or routing quirks, click **Debug** (or **Issue Bundle** in the Process tab) and open an Issue!
-> 本ツールは現在 **ベータテスト中（v2.2.3-beta）** です。不具合や気づいた点があれば **Debug** または **Issue Bundle** からレポートを取得して Issue にてお知らせください。
+> This tool is currently in **public beta (`v2.2.4-beta`)**. If you find any bugs or routing quirks, click **Debug** (or **Issue Bundle** in the Process tab) and open an Issue!
+> 本ツールは現在 **ベータテスト中（v2.2.4-beta）** です。不具合や気づいた点があれば **Debug** または **Issue Bundle** からレポートを取得して Issue にてお知らせください。
 
 ---
 
@@ -49,12 +49,12 @@ Every GitHub Release includes **two packages** — pick whichever you prefer:
 
 | Package | Best For | Requirements | Antivirus Notes |
 |---|---|---|---|
-| **`PathfinderRelay-v2.2.3-beta-exe.zip`** | Quick plug-and-play (double-click `PathfinderRelay.exe`) | Windows 10/11 (Admin UAC) | Unsigned `.exe` may trigger SmartScreen / Smart App Control |
-| **`PathfinderRelay-v2.2.3-beta-source.zip`** | Transparent open-source run (`start.bat` or Win11 `run_no_exe.ps1`) | Windows 10/11 + Python 3.9+ | **Zero** `.exe` AV / Smart App Control blocks; 100% readable source |
+| **`PathfinderRelay-v2.2.4-beta-exe.zip`** | Quick plug-and-play (double-click `PathfinderRelay.exe`) | Windows 10/11 (Admin UAC) | Unsigned `.exe` may trigger SmartScreen / Smart App Control |
+| **`PathfinderRelay-v2.2.4-beta-source.zip`** | Transparent open-source run (`start.bat` or Win11 `run_no_exe.ps1`) | Windows 10/11 + Python 3.9+ | **Zero** `.exe` AV / Smart App Control blocks; 100% readable source |
 
 ---
 
-## Key Features (`v2.2.3-beta`)
+## Key Features (`v2.2.4-beta`)
 
 ### 🗺️ Interactive HD Radar, 3D Globe & 24 Cables
 - **Dual-Mode HD World Map + Interactive `🌐 3D Globe Mode` (`Route Trace` ↔ `Live FACEIT`)**: Drag-to-rotate 3D globe with world continents, live 3D route trace arcs, scroll zoom, **`📡 Sweep`**, **Speed-of-Light Cable Pulse (`⚡`)**, **3-Route Compare Slots**, **`Fit` Zoom**, **Google Earth `.KML` Export**, and **`⏩ Time-Lapse`** wave replay.
@@ -391,10 +391,10 @@ PATHFINDER operates **purely at the Windows network layer (WFP / WinDivert)** �
 > Click **`Trace`** in the VVO status bar to open the **HD Route Radar** and see which country/hop is detouring your traffic. Either route **FACEIT** through **ExitLag** (`RU Khabarovsk` / `RU Vladivostok`) or copy a ready-made **ISP Ticket** in the Live tab.
 
 ### Quick Start
-1. **EXE version (`PathfinderRelay-v2.2.3-beta-exe.zip`)**:
+1. **EXE version (`PathfinderRelay-v2.2.4-beta-exe.zip`)**:
    - Extract the zip and run **`PathfinderRelay.exe`** (accept Administrator UAC).
    - The **PATHFINDER Web UI** opens automatically at `http://127.0.0.1:9090/`.
-2. **Source / `start.bat` version (`PathfinderRelay-v2.2.3-beta-source.zip`)**:
+2. **Source / `start.bat` version (`PathfinderRelay-v2.2.4-beta-source.zip`)**:
    - Extract the zip and double-click **`start.bat`** (or right-click **`run_no_exe.ps1` → Run with PowerShell** on fresh Windows 11 with Smart App Control enabled).
    - It automatically requests Admin UAC, installs `pydivert`, `geoip2`, `requests`, downloads `GeoLite2-City.mmdb` if missing, and opens the Web UI.
 
@@ -733,7 +733,7 @@ PATHFINDER は **ExitLag・GearUP・Wireshark・Windows ファイアウォール
   - 外部・インターネット側へポートを公開することは**一切ありません**（Web UI は `127.0.0.1:9090` のローカル専用）。
   - 終了後にドライバーを残すことは**ありません**（`Ctrl+C` で即座にパケットを解放し、署名済み `WinDivert64.sys` を安全にアンロードします）。
 
-### 主な機能（`v2.2.3-beta`）
+### 主な機能（`v2.2.4-beta`）
 - **新デフォルト `DROP 95% (+1000ms)` & Drop Loss %（`1〜100%`）変更UI**: 不要リージョンの送信パケットを 95% 確実にドロップし、波ごとに通過する 1 パケットに `+1000ms` の遅延を付与（戻りのパケットは二重ドロップしません）。FACEIT API の古いキャッシュ（`measured_at`）を最初の 1 波で確実に **Ping 1,000ms 超 / Loss 95% / CQS 0 (`Out of bounds`)** で上書きします。`90% / 95% / 98% / 99% / 100%` のワンクリック切替にも対応。
 - **Make Vladivostok Ping 1ms（デフォルトON）**: 目標Pingスライダー（`1〜60ms`）・ガウス揺らぎ（Humanize）・GeoIP都市自動マッチ（VDK/NSK）・複数IP/CIDR・自動オフタイマー・`⚡ Test` 疎通テストに対応。
 - **厳格ホワイトリスト（VDK / NSK のみ）＆ 1クリックプロファイル / `PF2` 同期コード**: 許可都市以外の全 UDP を自動遮断（新規 `UDP 27015` ソケットの 1 パケット目漏れ対策済み）。`VDK Only` / `VDK + NSK` / `Monitor 0ms` をワンクリック切替でき、フレンドと設定を同期可能。
@@ -749,10 +749,10 @@ PATHFINDER は **ExitLag・GearUP・Wireshark・Windows ファイアウォール
 > ルールを変更した後はアンチチートを1回再起動し、上部の **FACEIT AC 検出済み** 表示と **反映カウントダウン（5〜10分）** を待ってからページを更新してください。
 
 ### クイックスタート
-1. **EXE 版（`PathfinderRelay-v2.2.3-beta-exe.zip`）**:
+1. **EXE 版（`PathfinderRelay-v2.2.4-beta-exe.zip`）**:
    - 解凍して **`PathfinderRelay.exe`** を実行します（管理者権限の確認で「はい」）。
    - 自動的にブラウザで **PATHFINDER Web UI**（`http://127.0.0.1:9090/`）が開きます。
-2. **`start.bat`（ソース）版（`PathfinderRelay-v2.2.3-beta-source.zip`）**:
+2. **`start.bat`（ソース）版（`PathfinderRelay-v2.2.4-beta-source.zip`）**:
    - Python 3.9+ が入っていれば **`start.bat`** をダブルクリックするだけです（Smart App Control が有効な Windows 11 では **`run_no_exe.ps1`** を右クリック →「PowerShell で実行」でブロックなし起動）。
 
 ---
