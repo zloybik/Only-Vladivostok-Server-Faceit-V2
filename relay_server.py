@@ -127,7 +127,7 @@ def is_private_or_special_ipv4(ip_str: str) -> bool:
     return False
 
 
-APP_VERSION = "2.2.4-beta"
+APP_VERSION = "2.2.5-beta"
 
 
 def _norm_geo_name(name: str) -> str:
@@ -5253,7 +5253,7 @@ def _recommend_exitlag_node(vvo_snap: Dict[str, Any]) -> Dict[str, str]:
     if ping_ms <= 45:
         return {"node": "Direct ISP (No ExitLag needed)", "reason": f"Direct route is already fast ({ping_ms}ms)"}
     if ping_ms >= 140:
-        return {"node": "RU Khabarovsk 01 (for FACEIT)", "reason": f"Detour detected ({ping_ms}ms) — RU Khabarovsk 01 bypasses Europe/US detours"}
+        return {"node": "RU Khabarovsk 01 (CS2 only)", "reason": f"Detour detected ({ping_ms}ms) — apply ExitLag ONLY to cs2.exe, NEVER to FACEIT AC!"}
     if alt_ms is not None and alt_ms < ping_ms - 15:
         return {"node": "RU Vladivostok 01", "reason": f"Alt node is faster ({alt_ms}ms vs {ping_ms}ms) — try RU Vladivostok 01"}
     return {"node": "RU Khabarovsk 01 / JP Tokyo 02", "reason": f"Moderate ping ({ping_ms}ms) — test Khabarovsk 01 vs Tokyo 02"}
@@ -6071,9 +6071,9 @@ def run_server(
             f"  {Ansi.YELLOW}Quick Guide:{Ansi.RESET}\n"
             f"    1. Keep this window open while queuing.\n"
             f"    2. Ban or allow servers in the Web UI ({ui_url}).\n"
-            f"    3. Restart FACEIT AC once and wait 5-10 min (pings do NOT update instantly).\n"
-            f"    4. {Ansi.BOLD}{Ansi.YELLOW}IMPORTANT: Do not forget to close this program (Ctrl+C) as soon as you find a match!{Ansi.RESET}\n"
-            f"    5. {Ansi.DIM}Tip: If Vladivostok ping is ~200ms, use ExitLag on FACEIT or contact your ISP.{Ansi.RESET}\n"
+            f"    3. Restart FACEIT AC once and wait for the probe wave + ~1 min (SYNC: READY).\n"
+            f"    4. {Ansi.GREEN}Optional: cs2.exe is automatically bypassed at 0ms (closing in-match is NOT required).{Ansi.RESET}\n"
+            f"    5. {Ansi.BOLD}{Ansi.YELLOW}IMPORTANT: Do NOT enable ExitLag/GearUP on FACEIT AC — apply it ONLY to CS2 (cs2.exe)!{Ansi.RESET}\n"
             f"{Ansi.DIM}{'=' * 68}{Ansi.RESET}\n"
             f"{Ansi.DIM}TIME     IP              PROTO PORT  PROCESS            LOCATION                   ACTION{Ansi.RESET}",
             flush=True,

@@ -1351,7 +1351,7 @@
         <img src="/pathfinder-upper.png" alt="Pathfinder" />
         <div class="header-text" style="min-width:0;">
           <h1>PATHFINDER</h1>
-          <p style="white-space:nowrap;">RELAY v2.2.4-beta <span id="vpnBadge" style="display:none;color:#38bdf8;font-weight:700;"></span></p>
+          <p style="white-space:nowrap;">RELAY v2.2.5-beta <span id="vpnBadge" style="display:none;color:#38bdf8;font-weight:700;"></span></p>
         </div>
       </div>
       <div class="header-controls" style="flex-shrink:0;gap:4px;">
@@ -1378,7 +1378,7 @@
       </div>
       <div class="faq-item">
         <div class="faq-q">Q: Why is Vladivostok ~200ms?</div>
-        <div class="faq-a">Your ISP is detouring traffic overseas (EU/US/SG). Click Trace to inspect hops, route FACEIT via ExitLag (RU Khabarovsk), or use the ISP Ticket generator in Live tab.</div>
+        <div class="faq-a">Your ISP is detouring traffic overseas (EU/US/SG). Click Trace to inspect hops, apply ExitLag ONLY to CS2 (cs2.exe) — never to FACEIT AC — or use the ISP Ticket generator in Live tab.</div>
       </div>
       <div class="faq-item">
         <div class="faq-q">Q: Windows 11 Smart App Control blocked PathfinderRelay.exe?</div>
@@ -1669,7 +1669,7 @@
       </div>
       <div id="panicTimerNote" style="display:none; text-align:center; font-family:monospace; font-size:10px; color:var(--yellow); margin-top:4px;"></div>
       <div id="tMatchWarn" class="match-warn">
-        ⚠ マッチが見つかったら、忘れずにこのプログラムを終了してください！
+        ℹ cs2.exe は自動で 0ms バイパスされるため、マッチ中の終了は任意（必須ではありません）。
       </div>
       <div id="tPingWaitNote" class="ping-wait-note">
         ℹ Pingはすぐには更新されません。変更後はアンチチートを再起動して5〜10分ほど待ってください。
@@ -2109,7 +2109,7 @@
         <button type="button" id="btnDoctor" class="mini-btn" style="color:#4ade80; border-color:#23542f;" title="Run 1-click Network Doctor self-check" onclick="runNetworkDoctor()">Doctor</button>
         <button type="button" id="btnCopyDebug" class="mini-btn" title="Copy diagnostic report for bug reports" onclick="copyDebugInfo()">Debug</button>
       </div>
-      <a id="footerRepo" href="https://github.com/zloybik/Only-Vladivostok-Server-Faceit-V2" target="_blank" rel="noopener">v2.2.4-beta | GitHub</a>
+      <a id="footerRepo" href="https://github.com/zloybik/Only-Vladivostok-Server-Faceit-V2" target="_blank" rel="noopener">v2.2.5-beta | GitHub</a>
       <span id="footerUptime" style="color:#666;"></span>
     </div>
   </div>
@@ -2270,11 +2270,12 @@
         aboutSteps: [
           "1. サーバー一覧で行をクリックして BAN（+1000ms） / 許可（0ms）を切り替えます。",
           "2. 反映されない場合は FACEIT アンチチートを1回再起動し、数分待ちます。",
-          "3. マッチが見つかったら「緊急リセット」を押すか、コンソールを Ctrl+C で終了してください。",
+          "3. cs2.exe は自動で 0ms バイパスされるため、マッチ中の終了（Ctrl+C）は任意です。",
+          "4. 注意: ExitLag / GearUP は絶対に FACEIT AC に適用しないでください（CS2 本体のみに適用）。"
           "4. もし何らかの理由でウラジオストクのpingが200ms前後になる場合は、FACEITに対してExitLagを使うか、プロバイダに経路について問い合わせてみてください。"
         ],
         aboutSafe: "※ 通信先IPのみを判別する純粋なネットワーク遅延です。ゲームメモリ読取・DLLインジェクト・通信内容の改ざんは一切行いません。ブラウザ等の他アプリは常に0msです。",
-        matchWarn: "⚠ マッチが見つかったら、忘れずにこのプログラムを終了してください！",
+        matchWarn: "ℹ cs2.exe は自動で 0ms バイパスされるため、マッチ中の終了は任意（必須ではありません）。",
         pingWaitNote: "ℹ Pingはすぐには更新されません。変更後はアンチチートを再起動して5〜10分ほど待ってください。",
         updateAvail: "新しいバージョンが利用可能です",
         updateBtn: "ダウンロード",
@@ -2339,11 +2340,11 @@
         aboutSteps: [
           "1. Click any server row to toggle BAN (+1000ms) or ALLOW (0ms).",
           "2. Restart FACEIT Anti-Cheat once and wait a few minutes for ping bars to refresh.",
-          "3. Click PANIC RESET (or press Ctrl+C in the console) as soon as you find a match.",
-          "4. If your ping to Vladivostok is somehow ~200ms, either use ExitLag on FACEIT or contact your ISP about routing."
+          "3. Optional: cs2.exe is automatically bypassed at 0ms (closing with Ctrl+C in-match is NOT required).",
+          "4. IMPORTANT: Do NOT enable ExitLag / GearUP on FACEIT AC (it breaks server blocking). Apply ExitLag ONLY to CS2 (cs2.exe) if your in-game ping is high."
         ],
-        aboutSafe: "Pure network-level delay by destination IP only. No game memory access, no DLL injection, no packet payload tampering. Browsers and unrelated apps always stay at 0ms.",
-        matchWarn: "⚠ Don't forget to close this program as soon as you find a match!",
+        aboutSafe: "Pure network-level filter by destination IP only. No game memory access, no DLL injection, no game packet tampering. Browsers and cs2.exe always stay at 0ms.",
+        matchWarn: "ℹ Optional: cs2.exe is auto-bypassed at 0ms (you do not need to close during a match).",
         pingWaitNote: "ℹ Pings do not update instantly — after changing rules, restart FACEIT AC once and wait 5-10 minutes.",
         updateAvail: "New update available",
         updateBtn: "Download",
@@ -2562,14 +2563,13 @@
       else if (tier === "timeout") vVerdict.textContent = t.vvoTimeout;
       else vVerdict.textContent = t.vvoChecking;
 
-      // Smart ExitLag Khabarovsk reminder when ExitLag is running but VVO is still slow/detoured
+      // ExitLag conflict warning: ExitLag must ONLY be applied to CS2 (cs2.exe), NEVER to FACEIT / FACEIT AC
       const elWarn = document.getElementById("exitlagWarn");
-      const elSlow = Boolean(st.exitlag_running && (tier === "detour" || (vp.ping_ms != null && vp.ping_ms >= 115)));
-      if (elSlow) {
+      if (st.exitlag_running) {
         elWarn.classList.add("show");
         elWarn.textContent = currentLang === "ja"
-          ? `⚠ ExitLag が起動中ですが VVO が高遅延 (${vp.ping_ms ?? "?"}ms) — ExitLag で FACEIT のルートを「RU Khabarovsk / Vladivostok」に設定していますか？`
-          : `⚠ ExitLag is running, but VVO is still slow (${vp.ping_ms ?? "?"}ms) — make sure FACEIT is routed to "RU Khabarovsk / Vladivostok" in ExitLag!`;
+          ? `⚠ ExitLag 検出: FACEIT / FACEIT AC 自体に ExitLag を適用しないでください（正常にブロックできなくなります）。ExitLag は CS2 (cs2.exe) のみに設定してください。`
+          : `⚠ ExitLag detected: Do NOT route FACEIT / FACEIT AC through ExitLag (it hides server IPs from PATHFINDER). Apply ExitLag ONLY to CS2 (cs2.exe)!`;
       } else {
         elWarn.classList.remove("show");
       }
@@ -5626,11 +5626,11 @@
             : `Your ISP lacks direct peering to Russian Far East and dumps traffic onto cheaper overseas transit (${countries || "EU / US backbone"}), traveling ${ratio.toFixed(1)}x farther (${data.distKm.toLocaleString()} km) than direct.`;
           tip = latestStatus?.exitlag_running
             ? (ja
-                ? "⚠ ExitLag が起動中ですがまだ迂回しています！ExitLag で FACEIT のルートを「RU Khabarovsk / Vladivostok」に設定しているか確認してください。"
-                : "⚠ ExitLag is running, yet traffic still detours! Check if FACEIT is routed to 'RU Khabarovsk / Vladivostok' in ExitLag.")
+                ? "⚠ ExitLag は CS2 (cs2.exe) のみに適用してください（FACEIT AC に適用するとブロックが効かなくなります）。"
+                : "⚠ Apply ExitLag ONLY to CS2 (cs2.exe) — NEVER to FACEIT / FACEIT AC (it breaks PATHFINDER server blocking).")
             : (ja
-                ? "対策: FACEIT に ExitLag（RU Khabarovsk / Vladivostok）を適用するか、プロバイダに BGP 経路改善を相談してください。"
-                : "Fix: Route FACEIT via ExitLag (RU Khabarovsk / Vladivostok) or send the ISP report to fix BGP peering.");
+                ? "対策: 試合中の Ping を下げたい場合は CS2 (cs2.exe) のみに ExitLag（RU Khabarovsk / Vladivostok）を適用するか、プロバイダに BGP 経路改善を相談してください。"
+                : "Fix: To lower in-game ping, apply ExitLag (RU Khabarovsk / Vladivostok) ONLY to CS2 (cs2.exe) — never to FACEIT AC — or send the ISP report.");
         }
         return {
           title: ja ? "全体ルート診断" : "ROUTE OVERVIEW",
@@ -7690,7 +7690,7 @@
       ctx.fillStyle = g; ctx.fillRect(0, 0, 1200, 675);
       ctx.strokeStyle = "#22c55e"; ctx.lineWidth = 4; ctx.strokeRect(24, 24, 1152, 627);
       ctx.fillStyle = "#4ade80"; ctx.font = "bold 44px monospace";
-      ctx.fillText("PATHFINDER v2.2.4-beta // VLADIVOSTOK", 64, 110);
+      ctx.fillText("PATHFINDER v2.2.5-beta // VLADIVOSTOK", 64, 110);
       const shown = lr.enabled ? (lr.target_ping_ms > 0 ? `${lr.target_ping_ms}ms` : "1ms") : (vp.ping_ms != null ? `${vp.ping_ms}ms` : "--");
       ctx.fillStyle = "#ffffff"; ctx.font = "bold 160px monospace";
       ctx.fillText(shown, 64, 330);
